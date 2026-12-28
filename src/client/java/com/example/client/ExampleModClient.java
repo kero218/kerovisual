@@ -1,6 +1,35 @@
-.core.particles.ParticleTypes;
+package com.example.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.CloudStatus;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
@@ -9,6 +38,9 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -31,6 +63,7 @@ public class ExampleModClient implements ClientModInitializer {
 		final String[] modes;
 		final boolean bool;
 		double value;
+		String str;
 
 		Opt(String id, String name, double value, double min, double max, double step, String[] modes, boolean bool) {
 			this.id = id;
@@ -58,7 +91,7 @@ public class ExampleModClient implements ClientModInitializer {
 
 		String text() {
 			if (modes != null) return modes[i()];
-			return step >= 1 ? "" + i() : String.format(Locale.ROOT, "%.1f", value);
+			return step >= 1 ? "" + i() : String.format(Locale.ROOT, step < 0.1 ? "%.2f" : "%.1f", value);
 		}
 	}
 
@@ -72,6 +105,12 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static Opt mode(String id, String name, int def, String... modes) {
 		return new Opt(id, name, def, 0, modes.length - 1, 1, modes, false);
+	}
+
+	static Opt field(String id, String name, String def) {
+		Opt o = new Opt(id, name, 0, 0, 0, 1, null, false);
+		o.str = def;
+		return o;
 	}
 
 	static class Mod {
@@ -109,7 +148,12 @@ public class ExampleModClient implements ClientModInitializer {
 		double x, y;
 		float px, py;
 		int w = 60, h = 16;
-		boolean visible;
+		boolean visible, mid;
+
+		Hud mid() {
+			mid = true;
+			return this;
+		}
 
 		Hud(Mod mod, double x, double y, Drawer drawer) {
 			this.mod = mod;
@@ -123,20 +167,23 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static final List<Mod> MODS = new ArrayList<>();
 	static final List<Hud> HUDS = new ArrayList<>();
-	static final String[] CATS = {"Бой", "Визуалы", "Интерфейс", "Косметика", "Утилиты", "Настройки"};
+	static final String[] CATS = {"Бой", "Визуалы", "Интерфейс", "Косметика", "Утилиты", "Хелпер", "Настройки"};
 	static final String[] CAT_DESC = {"Функции для ПвП", "Красота в мире", "Элементы на экране",
-			"Украшения вокруг вас", "Помощники", "Тема, HUD и конфиги"};
-	static final String[] PARTICLES = {"Звёзды", "Крит", "Магия", "Пламя", "Синее пламя", "Сердца", "Искры", "Снег", "Тотем", "Изумруды"};
+			"Украшения вокруг вас", "Помощники", "Сервер и чат", "Тема, HUD и конфиги"};
+	static final String[] PARTICLES = {"Звёзды", "Крит", "Магия", "Пламя", "Синее пламя", "Сердца", "Искры", "Снег", "Тотем", "Изумруды", "Цвет темы"};
 	static final int[] COLORS = {0xFFA77BFF, 0xFF28DCA0, 0xFF4C9BFF, 0xFFFF5C7A, 0xFFFFA63D, 0xFFFF77D4};
 
 	static final Opt ACCENT = mode("accent", "Цвет темы", 0, "Фиолетовый", "Мятный", "Синий", "Красный", "Оранжевый", "Розовый");
 	static final Opt ALPHA = num("alpha", "Непрозрачность панелей", 65, 20, 95, 5);
 	static final Opt ROUND = num("round", "Скругление углов", 5, 0, 8, 1);
-	static final Opt[] THEME = {ACCENT, ALPHA, ROUND};
+	static final Opt SMOOTH = flag("smooth", "Гладкий шрифт", true);
+	static final Opt[] THEME = {ACCENT, ALPHA, ROUND, SMOOTH};
+	static final Style UI = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("modid", "ui")));
 
 	// Бой
 	static final Mod HITFX = new Mod(0, "hitfx", "Hit Effect", "Частицы при ударе по цели", true,
-			mode("type", "Частицы", 1, PARTICLES), num("count", "Количество", 14, 4, 40, 1), num("power", "Разлёт", 0.6, 0.2, 1.5, 0.1));
+			mode("type", "Частицы", 1, PARTICLES), num("count", "Количество", 14, 4, 40, 1), num("power", "Разлёт", 0.6, 0.2, 1.5, 0.1),
+			flag("players", "Цели: игроки", true), flag("monsters", "Цели: монстры", true), flag("mobs", "Цели: мирные", true));
 	static final Mod HITSOUND = new Mod(0, "hitsound", "Hit Sound", "Звук при попадании", true,
 			mode("type", "Звук", 0, "Дзынь", "Стрела", "Щелчок", "Наковальня"), num("vol", "Громкость", 0.6, 0.1, 1, 0.1), num("pitch", "Тон", 1.2, 0.5, 2, 0.1));
 	static final Mod MARKER = new Mod(0, "marker", "Hit Marker", "Крестик в прицеле при ударе", true,
@@ -144,15 +191,16 @@ public class ExampleModClient implements ClientModInitializer {
 	static final Mod DAMAGE = new Mod(0, "damage", "Damage Numbers", "Сколько урона вы нанесли", true,
 			num("big", "Размер цифр", 1.2, 0.8, 3, 0.2));
 	static final Mod ESP = new Mod(0, "esp", "Target ESP", "Подсвечивает цель частицами", true,
-			mode("style", "Стиль", 0, "Спираль", "Кольцо", "Двойное"), mode("type", "Частицы", 0, PARTICLES), num("speed", "Скорость", 0.4, 0.1, 1, 0.1));
+			mode("style", "Стиль", 0, "Спираль", "Кольцо", "Двойное"), mode("type", "Частицы", 10, PARTICLES), num("speed", "Скорость", 0.4, 0.1, 1, 0.1));
 	static final Mod KILL = new Mod(0, "kill", "Kill Effect", "Эффект, когда цель повержена", true,
 			mode("type", "Частицы", 8, PARTICLES), num("count", "Количество", 60, 20, 150, 5), flag("sound", "Звук победы", true));
 	// Визуалы
 	static final Mod JUMP = new Mod(1, "jump", "Jump Circle", "Кольцо при прыжке", true,
-			mode("type", "Частицы", 0, PARTICLES), num("radius", "Радиус", 0.8, 0.3, 2.5, 0.1), num("count", "Количество", 32, 12, 72, 4));
+			mode("style", "Вид", 0, "Обычный", "Двойной", "Лотос", "Волна"), mode("type", "Частицы", 10, PARTICLES),
+			num("radius", "Максимальный размер", 1.6, 0.5, 3.5, 0.1), num("time", "Длительность", 10, 6, 30, 2), num("count", "Плотность", 32, 12, 72, 4));
 	static final Mod BRIGHT = new Mod(1, "bright", "Full Bright", "Светло даже в темноте", false);
 	static final Mod CROSS = new Mod(1, "cross", "Custom Crosshair", "Свой прицел поверх обычного", false,
-			mode("style", "Стиль", 0, "Точка", "Крест", "Круг"), num("len", "Размер", 3, 1, 8, 1));
+			mode("style", "Стиль", 0, "Точка", "Крест", "Круг"), num("len", "Размер", 3, 1, 8, 1), flag("hide", "Убрать обычный прицел", true));
 	// Интерфейс
 	static final Mod WATER = new Mod(2, "water", "Watermark", "Название, FPS, пинг и время", true,
 			flag("fps", "FPS", true), flag("ping", "Пинг", true), flag("time", "Часы", true));
@@ -164,7 +212,8 @@ public class ExampleModClient implements ClientModInitializer {
 			flag("mouse", "Мышь", true), flag("space", "Пробел", true), flag("cps", "CPS", true));
 	static final Mod ARMOR = new Mod(2, "armor", "Armor HUD", "Прочность брони", true,
 			flag("percent", "Проценты", true), flag("vertical", "Вертикально", false));
-	static final Mod EFFECTS = new Mod(2, "effects", "Potion HUD", "Активные эффекты", true);
+	static final Mod EFFECTS = new Mod(2, "effects", "Potion HUD", "Активные эффекты", true,
+			flag("hide", "Прятать значки игры", true));
 	static final Mod TARGET = new Mod(2, "target", "Target HUD", "Здоровье и экипировка цели", true,
 			num("keep", "Держать, сек", 3, 1, 8, 1), flag("items", "Экипировка", true));
 	static final Mod INVENTORY = new Mod(2, "inv", "Inventory", "Инвентарь на экране", true);
@@ -188,6 +237,97 @@ public class ExampleModClient implements ClientModInitializer {
 	static final Mod NOTIFY = new Mod(4, "notify", "Notifications", "Сообщения сверху экрана", true,
 			num("sec", "Сколько секунд", 2, 1, 5, 1));
 
+	// ---- новые
+	static final Mod COMBO = new Mod(0, "combo", "Hit Counter", "Комбо ударов и дистанция", true);
+	static final Mod MACE = new Mod(0, "mace", "Mace Helper", "Готовность булавы и высота", true);
+	static final Mod SMASH = new Mod(0, "smash", "Mace Smash", "Эффект удара булавой с высоты", true,
+			mode("type", "Частицы", 3, PARTICLES), num("count", "Количество", 60, 20, 150, 5));
+	static final Mod HAT = new Mod(1, "hat", "China Hat", "Шляпа из частиц (видно по F5)", false,
+			mode("type", "Частицы", 10, PARTICLES), num("radius", "Размер", 0.6, 0.3, 1.2, 0.1));
+	static final Mod WEATHER = new Mod(1, "weather", "Weather", "Своя погода только у вас", false,
+			mode("type", "Погода", 0, "Ясно", "Дождь / снег"));
+	static final Mod PEARL = new Mod(1, "pearl", "Pearl Particles", "След за эндер-жемчугом", true,
+			mode("type", "Частицы", 10, PARTICLES));
+	static final Mod TOTEMFX = new Mod(1, "totemfx", "Totem Particle", "Эффект при срабатывании тотема", true,
+			mode("type", "Частицы", 10, PARTICLES));
+	static final Mod USE = new Mod(1, "use", "Use Progress", "Круг при еде, луке и щите", true,
+			num("radius", "Радиус", 9, 6, 20, 1));
+	static final Mod ISLAND = new Mod(2, "island", "Island", "Остров сверху, растёт в бою", true);
+	static final Mod BINDS = new Mod(2, "binds", "Key Binds", "Список ваших клавиш", false);
+	static final Mod GPS = new Mod(2, "gps", "GPS Arrow", "Большая стрелка до метки", true);
+	static final Mod SAT = new Mod(2, "sat", "Saturation", "Насыщение и голод", false);
+	static final Mod TNT = new Mod(2, "tnt", "TNT Timer", "Время до взрыва динамита", true);
+	static final Mod FALL = new Mod(2, "fall", "Fall Predictor", "Высота и урон от падения", true);
+	static final Mod CORDS = new Mod(4, "cords", "Cord Dropper", "N — отправить координаты в чат", false);
+	static final Mod PICKUP = new Mod(4, "pickup", "Item Pickup", "Сообщает о ценном луте", true);
+	static final Mod MENTION = new Mod(4, "mention", "Name Mention", "Когда ваш ник пишут в чате", true);
+	static final Mod RESPAWN = new Mod(4, "respawn", "Auto Respawn", "Возрождение после смерти", false);
+	static final Mod SOUNDS = new Mod(4, "sounds", "Menu Sounds", "Щелчки в меню", true,
+			num("vol", "Громкость", 0.3, 0.1, 1, 0.1), num("pitch", "Тон", 1.8, 0.5, 2, 0.1));
+
+	static final Mod FREELOOK = new Mod(4, "freelook", "FreeLook", "Осмотр, пока держите левый Alt", true,
+			flag("third", "Вид от 3-го лица", true));
+	static final Mod NOHURT = new Mod(4, "nohurt", "No Hurt Cam", "Камера не трясётся от урона", false);
+	static final Mod NOOVERLAY = new Mod(4, "nooverlay", "No Overlays", "Без тыквы и тумана портала", false);
+	static final Mod NOBOSS = new Mod(4, "noboss", "No Boss Bar", "Скрыть полоску босса", false);
+	static final Mod SLOTLOCK = new Mod(4, "slotlock", "Slot Lock", "Не даёт выбросить из слота", false,
+			flag("s1", "Слот 1", true), flag("s2", "Слот 2", false), flag("s3", "Слот 3", false), flag("s4", "Слот 4", false),
+			flag("s5", "Слот 5", false), flag("s6", "Слот 6", false), flag("s7", "Слот 7", false), flag("s8", "Слот 8", false),
+			flag("s9", "Слот 9", false));
+	static final Mod FPSBOOST = new Mod(4, "fpsboost", "FPS Boost", "Без теней и облаков", false);
+	static final Mod STREAM = new Mod(4, "stream", "Streamer Mode", "Прячет ник и координаты", false);
+	static final Mod HAND = new Mod(1, "hand", "View Model", "Положение и размер руки", false,
+			num("x", "Вбок", 0, -1, 1, 0.05), num("y", "Вверх", 0, -1, 1, 0.05), num("z", "Вдаль", 0, -1, 1, 0.05),
+			num("scale", "Размер", 1, 0.4, 1.6, 0.05));
+	static final Mod SWING = new Mod(1, "swing", "Swing Animation", "Своя анимация удара", false,
+			mode("style", "Стиль", 1, "Плавная", "Разрез", "Вниз", "Вращение"), num("power", "Сила", 1, 0.3, 1.5, 0.1));
+	static final Mod TIME = new Mod(1, "time", "Time Changer", "Своё время суток только у вас", false,
+			mode("type", "Время", 2, "Утро", "День", "Закат", "Ночь", "Свой час"), num("hour", "Свой час", 18, 0, 23, 1));
+	static final Mod OUTLINE = new Mod(1, "outline", "Block Outline", "Обводка блока под прицелом", false);
+	static final Mod HITBOX = new Mod(0, "hitbox", "Custom Hitbox", "Цветной хитбокс цели", false);
+	static final Mod RADIUS = new Mod(0, "radius", "Item Radius", "Круг, когда предмет в руке", false,
+			num("r", "Радиус", 6, 2, 16, 1));
+	static final Mod TAB = new Mod(2, "tab", "Full Tab List", "До 200 игроков в TAB", true);
+	static final Mod ITEMCOLOR = new Mod(2, "itemcolor", "Item Color", "Цветные рамки в хотбаре", true);
+	static final Mod MASCOT = new Mod(3, "mascot", "Маскот Керо", "Талисман с репликами", true);
+	static final Mod SLIP = new Mod(3, "slip", "Slipstream", "Ветер при полёте на элитрах", true,
+			mode("type", "Частицы", 10, PARTICLES));
+	static final Mod BLINK = new Mod(3, "blink", "Jump Silhouette", "Силуэт на месте прыжка", false,
+			mode("type", "Частицы", 10, PARTICLES));
+	static final Mod FRIENDS = new Mod(5, "friends", "Friends HUD", "J по игроку — в друзья", true,
+			field("list", "Ники через запятую", ""));
+	static final Mod ACCEPT = new Mod(5, "accept", "Auto Accept", "Принимать тп от друзей", false);
+	static final Mod CHATTIME = new Mod(5, "chattime", "Chat Time", "Время у сообщений сервера", true);
+	static final Mod CHATHELP = new Mod(5, "chathelp", "Chat Helper", "Убирает повторы в чате", true);
+	static final Mod AUTOCMD = new Mod(5, "autocmd", "Auto Command", "Команда по таймеру", false,
+			field("cmd", "Команда", "/"), num("sec", "Каждые, сек", 60, 10, 600, 10));
+	static final Mod KEYCMD = new Mod(5, "keycmd", "Key Command", "Команды на клавиши G и H", false,
+			field("g", "Клавиша G", "/spawn"), field("h", "Клавиша H", "/home"));
+	static final Mod AUTOHEAL = new Mod(5, "autoheal", "Auto Heal", "/heal, когда мало здоровья", false,
+			num("hp", "Порог здоровья", 8, 2, 18, 1));
+	static final Mod AUTOFIX = new Mod(5, "autofix", "Auto Fix", "/fix all, когда броня ломается", false,
+			num("pct", "Порог прочности", 15, 5, 50, 5));
+	static final Mod SETHOME = new Mod(5, "sethome", "Set Home", "K — поставить дом", false);
+
+	public static boolean freeActive;
+	public static float freeYaw, freePitch;
+	static CameraType oldCamera;
+	static KeyMapping freeKey;
+	static long lastAuto, lastHeal, lastFix, lastAccept, killAt, lastChatAt;
+	static String lastChat = "";
+	static boolean boosted, oldShadows;
+	static CloudStatus oldClouds;
+	static int oldBlend;
+
+	static final List<double[]> rings = new ArrayList<>();
+	static int combo, comboTicks, lastTotems;
+	static double hitDistance;
+	static float lastOwnHealth, islandWidth = 90;
+	static int[] lastLoot;
+	static Hud held;
+	static double holdX, holdY, resizeY, resizeFrom;
+	static boolean resizing, chatLeft, chatRight;
+
 	// ================= состояние =================
 	static KeyMapping zoomKey;
 	static final long START = System.currentTimeMillis();
@@ -208,6 +348,13 @@ public class ExampleModClient implements ClientModInitializer {
 		KeyMapping menuKey = bind("KeroVisual Menu", InputConstants.KEY_RSHIFT);
 		KeyMapping pointKey = bind("KeroVisual Point", InputConstants.KEY_B);
 		zoomKey = bind("KeroVisual Zoom", InputConstants.KEY_C);
+		KeyMapping cordKey = bind("KeroVisual Send Coords", InputConstants.KEY_N);
+		registerExtras();
+
+		ClientReceiveMessageEvents.GAME.register((message, overlayMessage) -> {
+			if (!overlayMessage) mention(message.getString());
+		});
+		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) -> mention(message.getString()));
 
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			while (menuKey.consumeClick()) mc.gui.setScreen(new Menu());
@@ -215,6 +362,12 @@ public class ExampleModClient implements ClientModInitializer {
 				if (POINT.on && mc.player != null) {
 					point = mc.player.blockPosition();
 					notice("Метка поставлена");
+				}
+			}
+			while (cordKey.consumeClick()) {
+				if (CORDS.on && mc.player != null) {
+					mc.player.connection.sendChat("Мои координаты: " + mc.player.getBlockX() + " "
+							+ mc.player.getBlockY() + " " + mc.player.getBlockZ());
 				}
 			}
 			tick(mc);
@@ -234,7 +387,7 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	// ================= эффекты =================
-	static SimpleParticleType type(int i) {
+	static ParticleOptions type(int i) {
 		return switch (i) {
 			case 1 -> ParticleTypes.CRIT;
 			case 2 -> ParticleTypes.ENCHANTED_HIT;
@@ -245,6 +398,7 @@ public class ExampleModClient implements ClientModInitializer {
 			case 7 -> ParticleTypes.SNOWFLAKE;
 			case 8 -> ParticleTypes.TOTEM_OF_UNDYING;
 			case 9 -> ParticleTypes.HAPPY_VILLAGER;
+			case 10 -> new DustParticleOptions(accent() & 0xFFFFFF, 0.8f);
 			default -> ParticleTypes.END_ROD;
 		};
 	}
@@ -280,7 +434,17 @@ public class ExampleModClient implements ClientModInitializer {
 		attacked = e;
 		attackedTicks = 100;
 		hitTicks = 7;
-		if (HITFX.on) burst(HITFX.o("type"), e, HITFX.o("count").i(), HITFX.o("power").value);
+		if (HITFX.on && wanted(e)) burst(HITFX.o("type"), e, HITFX.o("count").i(), HITFX.o("power").value);
+		if (mc.player != null) {
+			double dx = e.getX() - mc.player.getX(), dz = e.getZ() - mc.player.getZ();
+			hitDistance = Math.sqrt(dx * dx + dz * dz);
+			combo++;
+			comboTicks = 60;
+			if (SMASH.on && mc.player.getMainHandItem().is(Items.MACE) && mc.player.fallDistance > 1.5) {
+				burst(SMASH.o("type"), e, SMASH.o("count").i(), 1.4);
+				mc.player.playSound(SoundEvents.ANVIL_LAND, 0.5f, 0.7f);
+			}
+		}
 		if (HITSOUND.on && mc.player != null) {
 			SoundEvent sound = switch (HITSOUND.o("type").i()) {
 				case 1 -> SoundEvents.ARROW_HIT_PLAYER;
@@ -296,6 +460,9 @@ public class ExampleModClient implements ClientModInitializer {
 		if (mc.player == null || mc.level == null) {
 			target = attacked = null;
 			point = null;
+			lastLoot = null;
+			freeActive = false;
+			rings.clear();
 			return;
 		}
 		var p = mc.player;
@@ -315,14 +482,15 @@ public class ExampleModClient implements ClientModInitializer {
 
 		boolean ground = p.onGround();
 		if (JUMP.on && wasGround && !ground && p.getDeltaMovement().y > 0) {
-			int count = JUMP.o("count").i();
-			double radius = JUMP.o("radius").value;
-			for (int i = 0; i < count; i++) {
-				double a = i * Math.PI * 2 / count, c = Math.cos(a), s = Math.sin(a);
-				spawn(JUMP.o("type"), p.getX() + c * radius, p.getY() + 0.1, p.getZ() + s * radius, c * 0.06, 0, s * 0.06);
-			}
+			rings.add(new double[]{p.getX(), p.getY() + 0.1, p.getZ(), 0});
+		}
+		if (BLINK.on && wasGround && !ground && p.getDeltaMovement().y > 0) {
+			double half = p.getBbWidth() / 2;
+			edges(BLINK.o("type"), p.getX() - half, p.getY(), p.getZ() - half, half * 2, p.getBbHeight(), half * 2);
 		}
 		wasGround = ground;
+		jumpRings();
+		extras(mc);
 
 		if (TRAIL.on && speed > 1) {
 			for (int i = 0; i < TRAIL.o("rate").i(); i++) {
@@ -366,6 +534,91 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 	}
 
+	static boolean wanted(LivingEntity e) {
+		if (e instanceof Player) return HITFX.o("players").on();
+		if (e instanceof Enemy) return HITFX.o("monsters").on();
+		return HITFX.o("mobs").on();
+	}
+
+	static void jumpRings() {
+		int life = JUMP.o("time").i(), count = JUMP.o("count").i(), style = JUMP.o("style").i();
+		double max = JUMP.o("radius").value;
+		for (double[] ring : rings) {
+			ring[3]++;
+			if (ring[3] % 2 != 0) continue;
+			double t = Math.min(1, ring[3] / life), radius = max * (1 - (1 - t) * (1 - t));
+			for (int i = 0; i < count; i++) {
+				double a = i * Math.PI * 2 / count;
+				double r = style == 2 ? radius * (0.75 + 0.35 * Math.abs(Math.cos(a * 3))) : radius;
+				double up = style == 3 ? Math.sin(a * 6 + ring[3]) * 0.15 + 0.1 : 0;
+				spawn(JUMP.o("type"), ring[0] + Math.cos(a) * r, ring[1] + up, ring[2] + Math.sin(a) * r, 0, 0, 0);
+				if (style == 1) spawn(JUMP.o("type"), ring[0] + Math.cos(a) * r * 0.6, ring[1], ring[2] + Math.sin(a) * r * 0.6, 0, 0, 0);
+			}
+		}
+		rings.removeIf(ring -> ring[3] >= life);
+	}
+
+	static void extras(Minecraft mc) {
+		var p = mc.player;
+		if (comboTicks > 0 && --comboTicks == 0) combo = 0;
+		if (p.getHealth() < lastOwnHealth) combo = 0;
+		lastOwnHealth = p.getHealth();
+
+		int totems = countItem(Items.TOTEM_OF_UNDYING);
+		if (TOTEMFX.on && totems < lastTotems && p.getHealth() <= 2f) burst(TOTEMFX.o("type"), p, 90, 1.3);
+		lastTotems = totems;
+
+		if (ticks % 5 == 0) {
+			Item[] loot = {Items.DIAMOND, Items.EMERALD, Items.NETHERITE_INGOT, Items.ANCIENT_DEBRIS,
+					Items.ELYTRA, Items.TOTEM_OF_UNDYING, Items.ENCHANTED_GOLDEN_APPLE};
+			boolean first = lastLoot == null;
+			if (first) lastLoot = new int[loot.length];
+			for (int i = 0; i < loot.length; i++) {
+				int n = countItem(loot[i]);
+				if (PICKUP.on && !first && n > lastLoot[i]) {
+					notice("+" + (n - lastLoot[i]) + " " + new ItemStack(loot[i]).getHoverName().getString());
+				}
+				lastLoot[i] = n;
+			}
+		}
+		if (RESPAWN.on && p.isDeadOrDying() && ticks % 20 == 0) p.respawn();
+		if (WEATHER.on) mc.level.setRainLevel(WEATHER.o("type").i() == 0 ? 0f : 1f);
+		if (PEARL.on) {
+			for (var e : mc.level.entitiesForRendering()) {
+				if (e.getType().getDescriptionId().endsWith("ender_pearl")) {
+					spawn(PEARL.o("type"), e.getX(), e.getY(), e.getZ(), 0, 0, 0);
+				}
+			}
+		}
+		if (HAT.on && ticks % 3 == 0) {
+			double top = p.getY() + p.getBbHeight() + 0.25, size = HAT.o("radius").value;
+			for (int layer = 0; layer < 3; layer++) {
+				double r = size * (1 - layer * 0.35);
+				for (int i = 0; i < 14; i++) {
+					double a = i * Math.PI / 7 + layer;
+					spawn(HAT.o("type"), p.getX() + Math.cos(a) * r, top + layer * 0.13, p.getZ() + Math.sin(a) * r, 0, 0, 0);
+				}
+			}
+		}
+	}
+
+	static void mention(String message) {
+		var p = Minecraft.getInstance().player;
+		if (!MENTION.on || p == null) return;
+		String me = p.getName().getString();
+		if (message.contains(me) && !message.startsWith("<" + me + ">")) {
+			notice("Вас упомянули в чате");
+			p.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.8f, 1.6f);
+		}
+	}
+
+	static void click() {
+		var p = Minecraft.getInstance().player;
+		if (SOUNDS.on && p != null) {
+			p.playSound(SoundEvents.ITEM_PICKUP, (float) SOUNDS.o("vol").value, (float) SOUNDS.o("pitch").value);
+		}
+	}
+
 	static void combat(Minecraft mc) {
 		float health = target.getHealth();
 		if (target == attacked && health < lastHealth) {
@@ -377,6 +630,7 @@ public class ExampleModClient implements ClientModInitializer {
 					if (KILL.o("sound").on()) mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 0.6f);
 				}
 				notice("Цель повержена");
+				killAt = System.currentTimeMillis();
 				attacked = null;
 			}
 		}
@@ -421,26 +675,50 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int r, int color) {
-		r = Math.min(r, Math.min(w, h) / 2);
-		g.fill(x, y + r, x + w, y + h - r, color);
-		for (int i = 0; i < r; i++) {
-			double d = r - i - 0.5;
-			int cut = (int) Math.round(r - Math.sqrt(r * r - d * d));
-			g.fill(x + cut, y + i, x + w - cut, y + i + 1, color);
-			g.fill(x + cut, y + h - i - 1, x + w - cut, y + h - i, color);
+		if (w <= 0 || h <= 0) return;
+		float s = (float) Minecraft.getInstance().getWindow().getGuiScale();
+		int bw = Math.round(w * s), bh = Math.round(h * s), br = Math.min(Math.round(r * s), Math.min(bw, bh) / 2);
+		int alpha = color >>> 24;
+		g.pose().pushMatrix();
+		g.pose().translate(x, y);
+		g.pose().scale(1 / s, 1 / s);
+		g.fill(0, br, bw, bh - br, color);
+		for (int i = 0; i < br; i++) {
+			double d = br - i - 0.5;
+			double cut = br - Math.sqrt(br * (double) br - d * d);
+			int c = (int) Math.ceil(cut);
+			g.fill(c, i, bw - c, i + 1, color);
+			g.fill(c, bh - i - 1, bw - c, bh - i, color);
+			int a = (int) (alpha * (c - cut));
+			if (c > 0 && a > 8) {
+				int edge = (color & 0xFFFFFF) | (a << 24);
+				g.fill(c - 1, i, c, i + 1, edge);
+				g.fill(bw - c, i, bw - c + 1, i + 1, edge);
+				g.fill(c - 1, bh - i - 1, c, bh - i, edge);
+				g.fill(bw - c, bh - i - 1, bw - c + 1, bh - i, edge);
+			}
 		}
+		g.pose().popMatrix();
 	}
 
 	static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
 		box(g, x, y, w, h, ROUND.i(), glass());
 	}
 
+	static boolean isIcon(String s) {
+		return !s.isEmpty() && s.charAt(0) >= 0xE000 && s.charAt(0) < 0xE100;
+	}
+
+	static Component text(String s) {
+		return SMOOTH.on() || isIcon(s) ? Component.literal(s).withStyle(UI) : Component.literal(s);
+	}
+
 	static int width(String s) {
-		return Minecraft.getInstance().font.width(s);
+		return Minecraft.getInstance().font.width(text(s));
 	}
 
 	static void write(GuiGraphicsExtractor g, String s, int x, int y, int color) {
-		g.text(Minecraft.getInstance().font, s, x, y, color);
+		g.text(Minecraft.getInstance().font, text(s), x, y, color, false);
 	}
 
 	static void scaled(GuiGraphicsExtractor g, String s, float x, float y, float scale, int color) {
@@ -458,16 +736,17 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static int bar(GuiGraphicsExtractor g, int x, List<String[]> parts) {
 		int total = 8;
-		for (String[] s : parts) total += width(s[0]) + width(s[1]) + 11;
-		total -= 3;
-		panel(g, x, 0, total, 16);
-		int cx = x + 7;
+		for (String[] s : parts) total += width(s[0]) + (isIcon(s[0]) ? 3 : 0) + width(s[1]) + 13;
+		total -= 5;
+		panel(g, x, 0, total, 17);
+		int cx = x + 6;
 		for (int i = 0; i < parts.size(); i++) {
 			String[] s = parts.get(i);
-			if (i > 0) g.fill(cx - 6, 4, cx - 5, 12, 0x50FFFFFF);
-			write(g, s[0], cx, 4, 0xFF9AA0AE);
-			write(g, s[1], cx + width(s[0]), 4, 0xFFFFFFFF);
-			cx += width(s[0]) + width(s[1]) + 11;
+			if (i > 0) g.fill(cx - 7, 5, cx - 6, 12, 0x40FFFFFF);
+			write(g, s[0], cx, 4, isIcon(s[0]) ? accent() : 0xFF9AA0AE);
+			cx += width(s[0]) + (isIcon(s[0]) ? 3 : 0);
+			write(g, s[1], cx, 4, 0xFFFFFFFF);
+			cx += width(s[1]) + 13;
 		}
 		return total;
 	}
@@ -489,47 +768,47 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	static void createHud() {
+		createExtraHud();
+		createHelperHud();
 		new Hud(WATER, 0, 0, (g, preview) -> {
 			Minecraft mc = Minecraft.getInstance();
-			box(g, 0, 0, 16, 16, ROUND.i(), glass());
-			write(g, "K", 5, 4, accent());
 			List<String[]> parts = new ArrayList<>();
-			parts.add(new String[]{"", "KeroVisual"});
-			if (WATER.o("fps").on()) parts.add(new String[]{"FPS: ", "" + mc.getFps()});
+			parts.add(new String[]{"\uE000", "KeroVisual"});
+			if (WATER.o("fps").on()) parts.add(new String[]{"\uE008", mc.getFps() + " fps"});
 			if (WATER.o("ping").on()) {
 				var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(mc.player.getUUID());
-				parts.add(new String[]{"Ping: ", (info == null ? 0 : info.getLatency()) + "ms"});
+				parts.add(new String[]{"\uE009", (info == null ? 0 : info.getLatency()) + " ms"});
 			}
 			if (WATER.o("time").on()) {
 				LocalTime t = LocalTime.now();
-				parts.add(new String[]{"Time: ", String.format("%02d:%02d:%02d", t.getHour(), t.getMinute(), t.getSecond())});
+				parts.add(new String[]{"\uE00A", String.format("%02d:%02d", t.getHour(), t.getMinute())});
 			}
-			return new int[]{20 + bar(g, 20, parts), 16};
+			return new int[]{bar(g, 0, parts), 17};
 		});
 
 		new Hud(COORDS, 0, 0.08, (g, preview) -> {
 			var p = Minecraft.getInstance().player;
 			List<String[]> parts = new ArrayList<>();
-			parts.add(new String[]{"", p.getBlockX() + ", " + p.getBlockY() + ", " + p.getBlockZ()});
-			if (COORDS.o("dir").on()) parts.add(new String[]{"", p.getDirection().getName()});
-			if (COORDS.o("bps").on()) parts.add(new String[]{"BPS: ", String.format(Locale.ROOT, "%.1f", speed)});
+			parts.add(new String[]{"\uE00B", STREAM.on ? "скрыто" : p.getBlockX() + ", " + p.getBlockY() + ", " + p.getBlockZ()});
+			if (COORDS.o("dir").on()) parts.add(new String[]{"\uE00C", p.getDirection().getName()});
+			if (COORDS.o("bps").on()) parts.add(new String[]{"\uE00D", String.format(Locale.ROOT, "%.1f", speed)});
 			return new int[]{bar(g, 0, parts), 16};
 		});
 
 		new Hud(INFO, 0, 0.16, (g, preview) -> {
 			var p = Minecraft.getInstance().player;
 			List<String[]> rows = new ArrayList<>();
-			if (INFO.o("session").on()) rows.add(new String[]{"В игре: ", clock((System.currentTimeMillis() - START) / 1000)});
+			if (INFO.o("session").on()) rows.add(new String[]{"\uE00E", clock((System.currentTimeMillis() - START) / 1000)});
 			if (INFO.o("memory").on()) {
 				Runtime rt = Runtime.getRuntime();
-				rows.add(new String[]{"Память: ", (rt.totalMemory() - rt.freeMemory()) / 1048576 + " МБ"});
+				rows.add(new String[]{"\uE00F", (rt.totalMemory() - rt.freeMemory()) / 1048576 + " МБ"});
 			}
 			if (POINT.on && point != null) {
 				double dx = point.getX() + 0.5 - p.getX(), dz = point.getZ() + 0.5 - p.getZ();
 				double angle = Math.toDegrees(Math.atan2(dz, dx)) - 90 - p.getYRot();
 				int dir = (int) Math.floorMod(Math.round(angle / 45), 8L);
 				String arrow = new String[]{"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"}[dir];
-				rows.add(new String[]{"Метка " + arrow + " ", (int) Math.sqrt(dx * dx + dz * dz) + " м"});
+				rows.add(new String[]{"\uE00B", arrow + " " + (int) Math.sqrt(dx * dx + dz * dz) + " м"});
 			}
 			if (rows.isEmpty()) return null;
 			int max = 0, y = 0;
@@ -646,7 +925,8 @@ public class ExampleModClient implements ClientModInitializer {
 		new Hud(INVENTORY, 1, 0.27, (g, preview) -> {
 			var p = Minecraft.getInstance().player;
 			panel(g, 0, 0, 170, 74);
-			write(g, "➤ Inventory", 6, 5, 0xFFC8CCD6);
+			write(g, "\uE010", 6, 5, accent());
+			write(g, "Inventory", 18, 5, 0xFFC8CCD6);
 			for (int i = 0; i < 27; i++) {
 				int x = 4 + (i % 9) * 18, y = 17 + (i / 9) * 18;
 				box(g, x, y, 17, 17, 3, 0x28FFFFFF);
@@ -692,6 +972,205 @@ public class ExampleModClient implements ClientModInitializer {
 		});
 	}
 
+	static Hud under(double mx, double my) {
+		for (int i = HUDS.size() - 1; i >= 0; i--) {
+			Hud h = HUDS.get(i);
+			if (h.mod.on && h.visible && inside(mx, my, h.px, h.py, h.w * h.size.value, h.h * h.size.value)) return h;
+		}
+		return null;
+	}
+
+	static void moveTo(Hud h, double left, double top, int sw, int sh) {
+		double half = h.mid ? h.w * h.size.value / 2 : 0;
+		h.x = Math.max(0, Math.min(1, (left + half) / sw));
+		h.y = Math.max(0, Math.min(1, top / sh));
+	}
+
+	static void outline(GuiGraphicsExtractor g, Hud h, boolean active) {
+		int x = (int) h.px - 2, y = (int) h.py - 2;
+		int w = (int) (h.w * h.size.value) + 4, ht = (int) (h.h * h.size.value) + 4;
+		int c = active ? accent() : 0x70FFFFFF;
+		g.fill(x + 3, y, x + w - 3, y + 1, c);
+		g.fill(x + 3, y + ht - 1, x + w - 3, y + ht, c);
+		g.fill(x, y + 3, x + 1, y + ht - 3, c);
+		g.fill(x + w - 1, y + 3, x + w, y + ht - 3, c);
+	}
+
+	static void chatDrag(GuiGraphicsExtractor g, Minecraft mc) {
+		var window = mc.getWindow();
+		double mx = mc.mouseHandler.xpos() * g.guiWidth() / window.getScreenWidth();
+		double my = mc.mouseHandler.ypos() * g.guiHeight() / window.getScreenHeight();
+		boolean l = mc.mouseHandler.isLeftPressed(), r = mc.mouseHandler.isRightPressed();
+		if ((l && !chatLeft) || (r && !chatRight)) {
+			held = under(mx, my);
+			if (held != null) {
+				holdX = mx - held.px;
+				holdY = my - held.py;
+				resizing = r;
+				resizeY = my;
+				resizeFrom = held.size.value;
+			}
+		}
+		if (held != null) {
+			if (l || r) {
+				if (resizing) held.size.set(resizeFrom + (resizeY - my) / 40);
+				else moveTo(held, mx - holdX, my - holdY, g.guiWidth(), g.guiHeight());
+			} else {
+				held = null;
+				saveConfig(file("kerovisual"));
+			}
+		}
+		chatLeft = l;
+		chatRight = r;
+		for (Hud h : HUDS) {
+			if (h.mod.on && h.visible) outline(g, h, h == held || inside(mx, my, h.px, h.py, h.w * h.size.value, h.h * h.size.value));
+		}
+		String help = "ЛКМ — двигать  •  ПКМ и тянуть вверх/вниз — размер";
+		int w = width(help) + 16;
+		panel(g, (g.guiWidth() - w) / 2, g.guiHeight() - 62, w, 16);
+		write(g, help, (g.guiWidth() - w) / 2 + 8, g.guiHeight() - 58, 0xFFFFFFFF);
+	}
+
+	static void chip(GuiGraphicsExtractor g, int y, int w, String icon, String label) {
+		panel(g, 0, y, w, 17);
+		write(g, icon, 6, y + 4, accent());
+		write(g, label, 19, y + 4, 0xFFFFFFFF);
+	}
+
+	static int chips(GuiGraphicsExtractor g, String icon, List<String> lines) {
+		int w = 40;
+		for (String line : lines) w = Math.max(w, width(line) + 26);
+		for (int i = 0; i < lines.size(); i++) chip(g, i * 19, w, icon, lines.get(i));
+		return w;
+	}
+
+	static int[] list(GuiGraphicsExtractor g, String icon, List<String> lines) {
+		if (lines.isEmpty()) return null;
+		return new int[]{chips(g, icon, lines), lines.size() * 19 - 2};
+	}
+
+	static int fallHeight() {
+		var mc = Minecraft.getInstance();
+		var p = mc.player;
+		for (int i = 0; i < 128; i++) {
+			if (!mc.level.getBlockState(BlockPos.containing(p.getX(), p.getY() - 0.1 - i, p.getZ())).isAir()) return i;
+		}
+		return 128;
+	}
+
+	static void createExtraHud() {
+		new Hud(ISLAND, 0.5, 0.09, (g, preview) -> {
+			Minecraft mc = Minecraft.getInstance();
+			boolean fight = attacked != null && attackedTicks > 0;
+			LocalTime t = LocalTime.now();
+			String title = fight ? attacked.getName().getString() : STREAM.on ? "Игрок" : mc.player.getName().getString();
+			String side = fight ? String.format(Locale.ROOT, "%.1f HP", attacked.getHealth())
+					: String.format("%02d:%02d", t.getHour(), t.getMinute());
+			int goal = Math.max(fight ? 150 : 90, width(title) + width(side) + 50);
+			islandWidth += (goal - islandWidth) * 0.12f;
+			int w = Math.round(islandWidth), h = fight ? 25 : 19;
+			box(g, 0, 0, w, h, 9, 0xF0080A10);
+			box(g, 4, 3, 13, 13, 6, accent());
+			write(g, "\uE000", 6, 5, 0xFFFFFFFF);
+			write(g, title, 22, 5, 0xFFFFFFFF);
+			write(g, side, w - width(side) - 9, 5, accent());
+			if (fight) {
+				float part = Math.max(0f, Math.min(1f, attacked.getHealth() / attacked.getMaxHealth()));
+				box(g, 22, 18, w - 31, 3, 1, 0x40FFFFFF);
+				box(g, 22, 18, (int) ((w - 31) * part), 3, 1, accent());
+			}
+			return new int[]{w, h};
+		}).mid();
+
+		new Hud(BINDS, 0, 0.45, (g, preview) -> {
+			List<String> lines = new ArrayList<>();
+			lines.add("RShift — меню");
+			if (ZOOM.on) lines.add("C — приближение");
+			if (POINT.on) lines.add("B — метка");
+			if (CORDS.on) lines.add("N — координаты в чат");
+			return list(g, "\uE015", lines);
+		});
+
+		new Hud(COMBO, 0.6, 0.45, (g, preview) -> {
+			if (combo == 0 && !preview) return null;
+			List<String> lines = new ArrayList<>();
+			lines.add("Комбо " + combo + "  •  " + String.format(Locale.ROOT, "%.1f м", hitDistance));
+			return list(g, "\uE001", lines);
+		});
+
+		new Hud(GPS, 0.5, 0.25, (g, preview) -> {
+			var p = Minecraft.getInstance().player;
+			if (point == null && !preview) return null;
+			double dx = point == null ? 0 : point.getX() + 0.5 - p.getX();
+			double dz = point == null ? -25 : point.getZ() + 0.5 - p.getZ();
+			float angle = (float) Math.toRadians(Math.toDegrees(Math.atan2(dz, dx)) - 90 - p.getYRot());
+			g.pose().pushMatrix();
+			g.pose().translate(25, 13);
+			g.pose().rotate(angle);
+			g.pose().scale(3, 3);
+			write(g, "\uE010", -width("\uE010") / 2, -4, accent());
+			g.pose().popMatrix();
+			String dist = (int) Math.sqrt(dx * dx + dz * dz) + " м";
+			write(g, dist, 25 - width(dist) / 2, 28, 0xFFFFFFFF);
+			return new int[]{50, 38};
+		}).mid();
+
+		new Hud(MACE, 0.3, 0.58, (g, preview) -> {
+			var p = Minecraft.getInstance().player;
+			if (!p.getMainHandItem().is(Items.MACE) && !preview) return null;
+			int ready = (int) (p.getAttackStrengthScale(0f) * 100);
+			List<String> lines = new ArrayList<>();
+			lines.add(ready >= 100 ? "Булава готова" : "Булава " + ready + "%");
+			if (p.fallDistance > 1.5) lines.add(String.format(Locale.ROOT, "Падение %.1f м", (double) p.fallDistance));
+			return list(g, "\uE001", lines);
+		});
+
+		new Hud(FALL, 0.5, 0.68, (g, preview) -> {
+			var p = Minecraft.getInstance().player;
+			boolean falling = !p.onGround() && p.getDeltaMovement().y < -0.6;
+			if (!falling && !preview) return null;
+			int height = fallHeight();
+			int damage = Math.max(0, (int) Math.ceil(p.fallDistance + height - 3));
+			List<String> lines = new ArrayList<>();
+			lines.add("До земли " + height + " м  •  урон ~" + damage);
+			return list(g, "\uE012", lines);
+		}).mid();
+
+		new Hud(TNT, 0.3, 0.2, (g, preview) -> {
+			Minecraft mc = Minecraft.getInstance();
+			List<String> lines = new ArrayList<>();
+			for (var e : mc.level.entitiesForRendering()) {
+				if (e instanceof PrimedTnt tnt && lines.size() < 4) {
+					lines.add(String.format(Locale.ROOT, "TNT %.1f с", tnt.getFuse() / 20.0));
+				}
+			}
+			if (lines.isEmpty() && preview) lines.add("TNT 4.0 с");
+			return list(g, "\uE014", lines);
+		});
+
+		new Hud(SAT, 0.72, 0.8, (g, preview) -> {
+			var food = Minecraft.getInstance().player.getFoodData();
+			List<String> lines = new ArrayList<>();
+			lines.add(String.format(Locale.ROOT, "Насыщение %.1f  •  голод %d", food.getSaturationLevel(), food.getFoodLevel()));
+			return list(g, "\uE012", lines);
+		});
+	}
+
+	static void useRing(GuiGraphicsExtractor g, Minecraft mc, int cx, int cy) {
+		var p = mc.player;
+		if (!USE.on || !p.isUsingItem()) return;
+		int total = p.getUseItem().getUseDuration(p);
+		if (total <= 0) return;
+		int full = p.getUseItem().is(Items.BOW) ? 20 : total > 200 ? 0 : total;
+		float part = full == 0 ? 1f : Math.min(1f, p.getTicksUsingItem() / (float) full);
+		int radius = USE.o("radius").i();
+		for (int i = 0; i < 40; i++) {
+			double a = -Math.PI / 2 + i * Math.PI / 20;
+			int x = cx + (int) Math.round(Math.cos(a) * radius), y = cy + (int) Math.round(Math.sin(a) * radius);
+			box(g, x - 1, y - 1, 2, 2, 1, i < part * 40 ? accent() : 0x60FFFFFF);
+		}
+	}
+
 	static void key(GuiGraphicsExtractor g, String name, boolean down, int x, int y, int w, int h, String sub) {
 		box(g, x, y, w, h, ROUND.i(), down ? accent() : glass());
 		int ty = sub.isEmpty() ? y + (h - 8) / 2 : y + 3;
@@ -701,7 +1180,8 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static void drawHud(GuiGraphicsExtractor g, Hud hud, boolean preview) {
 		float s = (float) hud.size.value;
-		float px = (float) Math.max(2, Math.min(hud.x * g.guiWidth(), g.guiWidth() - hud.w * s - 2));
+		double left = hud.x * g.guiWidth() - (hud.mid ? hud.w * s / 2 : 0);
+		float px = (float) Math.max(2, Math.min(left, g.guiWidth() - hud.w * s - 2));
 		float py = (float) Math.max(2, Math.min(hud.y * g.guiHeight(), g.guiHeight() - hud.h * s - 2));
 		g.pose().pushMatrix();
 		g.pose().translate(px, py);
@@ -729,14 +1209,19 @@ public class ExampleModClient implements ClientModInitializer {
 		left.removeIf(t -> now - t > 1000);
 		rightClicks.removeIf(t -> now - t > 1000);
 
-		for (Hud hud : HUDS) if (hud.mod.on) drawHud(g, hud, false);
+		boolean chat = mc.gui.screen() instanceof ChatScreen;
+		for (Hud hud : HUDS) if (hud.mod.on) drawHud(g, hud, chat);
 
 		int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2;
+		if (chat) chatDrag(g, mc);
+		else held = null;
+		useRing(g, mc, cx, cy);
+		if (ITEMCOLOR.on) itemFrames(g, mc, cx);
 		if (NOTIFY.on && now < noteUntil) {
-			int w = width(note) + 26;
-			panel(g, cx - w / 2, 24, w, 18);
-			box(g, cx - w / 2 + 7, 30, 6, 6, 3, accent());
-			write(g, note, cx - w / 2 + 18, 29, 0xFFFFFFFF);
+			int w = width(note) + 26, top = ISLAND.on ? 52 : 24;
+			panel(g, cx - w / 2, top, w, 18);
+			box(g, cx - w / 2 + 7, top + 6, 6, 6, 3, accent());
+			write(g, note, cx - w / 2 + 18, top + 5, 0xFFFFFFFF);
 		}
 		if (CROSS.on) {
 			int len = CROSS.o("len").i(), style = CROSS.o("style").i();
@@ -769,6 +1254,340 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 	}
 
+	// ================= новые функции =================
+	static void registerExtras() {
+		freeKey = bind("KeroVisual FreeLook", InputConstants.KEY_LALT);
+		KeyMapping friendKey = bind("KeroVisual Friend", InputConstants.KEY_J);
+		KeyMapping homeKey = bind("KeroVisual Home", InputConstants.KEY_K);
+		KeyMapping cmdG = bind("KeroVisual Command 1", InputConstants.KEY_G);
+		KeyMapping cmdH = bind("KeroVisual Command 2", InputConstants.KEY_H);
+		ClientTickEvents.START_CLIENT_TICK.register(mc -> slotLock(mc));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			if (mc.player == null || mc.level == null) return;
+			while (friendKey.consumeClick()) toggleFriend(mc);
+			while (homeKey.consumeClick()) if (SETHOME.on) send("/sethome");
+			while (cmdG.consumeClick()) if (KEYCMD.on) send(KEYCMD.o("g").str);
+			while (cmdH.consumeClick()) if (KEYCMD.on) send(KEYCMD.o("h").str);
+			helpers(mc);
+		});
+		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlayMessage) -> overlayMessage || !repeated(message.getString()));
+		ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlayMessage) -> overlayMessage ? message : stamp(message));
+		ClientReceiveMessageEvents.GAME.register((message, overlayMessage) -> {
+			if (!overlayMessage) autoAccept(message.getString());
+		});
+		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) -> autoAccept(message.getString()));
+	}
+
+	static void send(String text) {
+		var p = Minecraft.getInstance().player;
+		if (p == null || text == null) return;
+		text = text.trim();
+		if (text.isEmpty() || text.equals("/")) return;
+		if (text.startsWith("/")) p.connection.sendCommand(text.substring(1));
+		else p.connection.sendChat(text);
+	}
+
+	static List<String> friends() {
+		List<String> list = new ArrayList<>();
+		for (String name : FRIENDS.o("list").str.split(",")) {
+			if (!name.trim().isEmpty()) list.add(name.trim());
+		}
+		return list;
+	}
+
+	static void toggleFriend(Minecraft mc) {
+		if (!FRIENDS.on || !(mc.hitResult instanceof EntityHitResult r) || !(r.getEntity() instanceof Player other)) return;
+		String name = other.getName().getString();
+		List<String> list = friends();
+		boolean removed = list.remove(name);
+		if (!removed) list.add(name);
+		FRIENDS.o("list").str = String.join(",", list);
+		saveConfig(file("kerovisual"));
+		notice(removed ? name + " удалён из друзей" : name + " добавлен в друзья");
+	}
+
+	static boolean repeated(String message) {
+		if (!CHATHELP.on || message.isBlank()) return false;
+		long now = System.currentTimeMillis();
+		boolean same = message.equals(lastChat) && now - lastChatAt < 10000;
+		lastChat = message;
+		lastChatAt = now;
+		return same;
+	}
+
+	static Component stamp(Component message) {
+		if (!CHATTIME.on) return message;
+		LocalTime t = LocalTime.now();
+		return Component.empty().append(Component.literal(String.format("§7[%02d:%02d] §r", t.getHour(), t.getMinute()))).append(message);
+	}
+
+	static void autoAccept(String message) {
+		if (!ACCEPT.on) return;
+		String lower = message.toLowerCase(Locale.ROOT);
+		if (!lower.contains("телепорт") && !lower.contains("tpa")) return;
+		for (String name : friends()) {
+			if (lower.contains(name.toLowerCase(Locale.ROOT)) && System.currentTimeMillis() - lastAccept > 3000) {
+				lastAccept = System.currentTimeMillis();
+				send("/tpaccept");
+				notice("Принят телепорт от " + name);
+				return;
+			}
+		}
+	}
+
+	static void slotLock(Minecraft mc) {
+		if (!SLOTLOCK.on || mc.player == null || mc.gui.screen() != null) return;
+		int slot = mc.player.getInventory().getSelectedSlot();
+		if (!SLOTLOCK.o("s" + (slot + 1)).on()) return;
+		while (mc.options.keyDrop.consumeClick()) notice("Слот " + (slot + 1) + " заблокирован");
+	}
+
+	static void edges(Opt particle, double x, double y, double z, double dx, double dy, double dz) {
+		for (int i = 0; i <= 6; i++) {
+			double t = i / 6.0;
+			for (int a = 0; a < 2; a++) {
+				for (int b = 0; b < 2; b++) {
+					spawn(particle, x + t * dx, y + a * dy, z + b * dz, 0, 0, 0);
+					spawn(particle, x + a * dx, y + t * dy, z + b * dz, 0, 0, 0);
+					spawn(particle, x + a * dx, y + b * dy, z + t * dz, 0, 0, 0);
+				}
+			}
+		}
+	}
+
+	static final Opt DUST = mode("type", "Частицы", 10, PARTICLES);
+
+	static void helpers(Minecraft mc) {
+		var p = mc.player;
+		var options = mc.options;
+		long now = System.currentTimeMillis();
+
+		boolean look = FREELOOK.on && freeKey.isDown();
+		if (look && !freeActive) {
+			freeYaw = p.getYRot();
+			freePitch = p.getXRot();
+			oldCamera = options.getCameraType();
+			if (FREELOOK.o("third").on()) options.setCameraType(CameraType.THIRD_PERSON_BACK);
+			freeActive = true;
+		} else if (!look && freeActive) {
+			freeActive = false;
+			if (oldCamera != null) options.setCameraType(oldCamera);
+		}
+
+		if (!AUTOCMD.on) lastAuto = 0;
+		else if (lastAuto == 0) lastAuto = now;
+		else if (now - lastAuto > AUTOCMD.o("sec").i() * 1000L) {
+			lastAuto = now;
+			send(AUTOCMD.o("cmd").str);
+		}
+		if (AUTOHEAL.on && p.getHealth() > 0 && p.getHealth() <= AUTOHEAL.o("hp").i() && now - lastHeal > 10000) {
+			lastHeal = now;
+			send("/heal");
+		}
+		if (AUTOFIX.on && now - lastFix > 60000) {
+			for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+				ItemStack stack = p.getItemBySlot(slot);
+				if (!stack.isDamageableItem() || stack.getMaxDamage() == 0) continue;
+				if (100 * (stack.getMaxDamage() - stack.getDamageValue()) / stack.getMaxDamage() < AUTOFIX.o("pct").i()) {
+					lastFix = now;
+					send("/fix all");
+					break;
+				}
+			}
+		}
+
+		if (FPSBOOST.on && !boosted) {
+			oldShadows = options.entityShadows().get();
+			oldClouds = options.cloudStatus().get();
+			oldBlend = options.biomeBlendRadius().get();
+			options.entityShadows().set(false);
+			options.cloudStatus().set(CloudStatus.OFF);
+			options.biomeBlendRadius().set(0);
+			boosted = true;
+		} else if (!FPSBOOST.on && boosted) {
+			options.entityShadows().set(oldShadows);
+			options.cloudStatus().set(oldClouds);
+			options.biomeBlendRadius().set(oldBlend);
+			boosted = false;
+		}
+
+		if (SLIP.on && p.isFallFlying() && ticks % 2 == 0) {
+			double yaw = Math.toRadians(p.getYRot());
+			for (int side = -1; side <= 1; side += 2) {
+				spawn(SLIP.o("type"), p.getX() + Math.cos(yaw) * side, p.getY() + 0.4, p.getZ() + Math.sin(yaw) * side, 0, 0, 0);
+			}
+		}
+		if (OUTLINE.on && ticks % 4 == 0 && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+			BlockPos pos = hit.getBlockPos();
+			edges(DUST, pos.getX() - 0.01, pos.getY() - 0.01, pos.getZ() - 0.01, 1.02, 1.02, 1.02);
+		}
+		if (HITBOX.on && target != null && ticks % 3 == 0) {
+			double half = target.getBbWidth() / 2;
+			edges(DUST, target.getX() - half, target.getY(), target.getZ() - half, half * 2, target.getBbHeight(), half * 2);
+		}
+		if (RADIUS.on && ticks % 6 == 0 && !p.getMainHandItem().isEmpty()) {
+			double r = RADIUS.o("r").value;
+			for (int i = 0; i < 48; i++) {
+				double a = i * Math.PI / 24;
+				spawn(DUST, p.getX() + Math.cos(a) * r, p.getY() + 0.15, p.getZ() + Math.sin(a) * r, 0, 0, 0);
+			}
+		}
+	}
+
+	static void frame(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		g.fill(x, y, x + size, y + 1, color);
+		g.fill(x, y + size - 1, x + size, y + size, color);
+		g.fill(x, y, x + 1, y + size, color);
+		g.fill(x + size - 1, y, x + size, y + size, color);
+	}
+
+	static void itemFrames(GuiGraphicsExtractor g, Minecraft mc, int cx) {
+		for (int i = 0; i < 9; i++) {
+			ItemStack s = mc.player.getInventory().getItem(i);
+			int color = s.is(Items.TOTEM_OF_UNDYING) ? 0xFFFFE14D
+					: s.is(Items.ENCHANTED_GOLDEN_APPLE) ? 0xFFFF55FF
+					: s.is(Items.GOLDEN_APPLE) ? 0xFFFFA500
+					: s.is(Items.ENDER_PEARL) ? 0xFF2FE0C0
+					: s.is(Items.MACE) ? 0xFFB9C4D8 : 0;
+			if (color != 0) frame(g, cx - 90 + i * 20 + 1, g.guiHeight() - 20, 18, color);
+		}
+	}
+
+	static void createHelperHud() {
+		new Hud(FRIENDS, 1, 0.58, (g, preview) -> {
+			Minecraft mc = Minecraft.getInstance();
+			List<String> lines = new ArrayList<>();
+			for (String name : friends()) {
+				boolean online = mc.getConnection() != null && mc.getConnection().getPlayerInfo(name) != null;
+				if (lines.size() < 6) lines.add((online ? "§a● " : "§8● ") + "§r" + name);
+			}
+			if (lines.isEmpty() && preview) lines.add("§a● §rДруг");
+			return list(g, "\uE012", lines);
+		});
+
+		new Hud(MASCOT, 0.15, 0.42, (g, preview) -> {
+			Minecraft mc = Minecraft.getInstance();
+			var p = mc.player;
+			long now = System.currentTimeMillis();
+			String say = null;
+			if (now - killAt < 3000) say = "Красавчик!";
+			else if (p.getHealth() <= 6) say = "Осторожно!";
+			else if (attackedTicks > 85) say = "Вжух!";
+			else if (now % 30000 < 5000) {
+				say = switch ((int) (now / 30000 % 4)) {
+					case 0 -> "играй — кайфуй";
+					case 1 -> STREAM.on ? "Привет!" : "Привет, " + p.getName().getString() + "!";
+					case 2 -> "Не забудь попить воды";
+					default -> "Я Керо :3";
+				};
+			}
+			int y = 3 + (int) Math.round(Math.sin(now / 450.0) * 2);
+			box(g, 4, y, 10, 12, 3, accent());
+			box(g, 22, y, 10, 12, 3, accent());
+			box(g, 7, y + 3, 4, 5, 2, 0xFFFF9EC4);
+			box(g, 25, y + 3, 4, 5, 2, 0xFFFF9EC4);
+			box(g, 1, y + 6, 34, 28, 12, accent());
+			box(g, 5, y + 11, 26, 19, 8, 0xFF151827);
+			boolean blink = now % 3200 < 140;
+			for (int eye = 10; eye <= 21; eye += 11) {
+				if (blink) {
+					g.fill(eye, y + 18, eye + 5, y + 19, 0xFFFFFFFF);
+				} else {
+					box(g, eye, y + 15, 5, 7, 2, 0xFFFFFFFF);
+					box(g, eye + 2, y + 17, 2, 3, 1, 0xFF151827);
+				}
+			}
+			box(g, 16, y + 23, 4, 2, 1, 0xFFFF9EC4);
+			box(g, 6, y + 31, 8, 6, 3, accent());
+			box(g, 22, y + 31, 8, 6, 3, accent());
+			int w = 36;
+			if (say != null) {
+				int bubble = width(say) + 14;
+				box(g, 40, 3, bubble, 18, 8, 0xF0FFFFFF);
+				box(g, 37, 14, 6, 6, 2, 0xF0FFFFFF);
+				write(g, say, 47, 8, 0xFF151827);
+				w = 40 + bubble;
+			}
+			return new int[]{w, 42};
+		});
+	}
+
+	// ================= для миксинов =================
+	public static boolean turnFree(double yaw, double pitch) {
+		if (!freeActive) return false;
+		freeYaw += (float) yaw * 0.15f;
+		freePitch = Math.max(-90f, Math.min(90f, freePitch + (float) pitch * 0.15f));
+		return true;
+	}
+
+	public static void hand(PoseStack pose, HumanoidArm arm) {
+		if (!HAND.on) return;
+		int side = arm == HumanoidArm.RIGHT ? 1 : -1;
+		pose.translate(side * (float) HAND.o("x").value, (float) HAND.o("y").value, -(float) HAND.o("z").value);
+		float scale = (float) HAND.o("scale").value;
+		pose.scale(scale, scale, scale);
+	}
+
+	public static boolean swing(PoseStack pose, HumanoidArm arm, float attack) {
+		if (!SWING.on) return false;
+		int side = arm == HumanoidArm.RIGHT ? 1 : -1;
+		float power = (float) SWING.o("power").value;
+		float wave = (float) Math.sin(Math.sqrt(attack) * Math.PI);
+		int style = SWING.o("style").i();
+		if (style == 0) {
+			pose.mulPose(Axis.YP.rotationDegrees(side * 45));
+			pose.mulPose(Axis.XP.rotationDegrees(wave * -45 * power));
+			pose.mulPose(Axis.YP.rotationDegrees(side * -45));
+		} else if (style == 1) {
+			pose.mulPose(Axis.YP.rotationDegrees(side * 45));
+			pose.mulPose(Axis.ZP.rotationDegrees(side * wave * -60 * power));
+			pose.mulPose(Axis.XP.rotationDegrees(wave * -35 * power));
+			pose.mulPose(Axis.YP.rotationDegrees(side * -45));
+		} else if (style == 2) {
+			pose.translate(0f, wave * -0.15f * power, 0f);
+			pose.mulPose(Axis.XP.rotationDegrees(wave * -100 * power));
+		} else {
+			pose.mulPose(Axis.XP.rotationDegrees(attack * -360));
+		}
+		return true;
+	}
+
+	public static boolean hideCrosshair() {
+		return CROSS.on && CROSS.o("hide").on();
+	}
+
+	public static boolean hideEffects() {
+		return EFFECTS.on && EFFECTS.o("hide").on();
+	}
+
+	public static boolean hideOverlays() {
+		return NOOVERLAY.on;
+	}
+
+	public static boolean noHurtCam() {
+		return NOHURT.on;
+	}
+
+	public static boolean hideBoss() {
+		return NOBOSS.on;
+	}
+
+	public static long tabLimit(long original) {
+		return TAB.on ? 200L : original;
+	}
+
+	public static long time(long original) {
+		if (!TIME.on) return original;
+		long wanted = switch (TIME.o("type").i()) {
+			case 0 -> 500L;
+			case 1 -> 6000L;
+			case 2 -> 12500L;
+			case 3 -> 18000L;
+			default -> Math.floorMod(TIME.o("hour").i() - 6, 24) * 1000L;
+		};
+		return original - Math.floorMod(original, 24000L) + wanted;
+	}
+
 	// ================= конфиг =================
 	static Path file(String name) {
 		return FabricLoader.getInstance().getConfigDir().resolve(name + ".properties");
@@ -788,7 +1607,11 @@ public class ExampleModClient implements ClientModInitializer {
 			props.load(in);
 			for (Mod m : MODS) {
 				m.on = Boolean.parseBoolean(props.getProperty("mod." + m.id, "" + m.on));
-				for (Opt o : m.opts) o.set(number(props, "opt." + m.id + "." + o.id, o.value));
+				for (Opt o : m.opts) {
+					String key = "opt." + m.id + "." + o.id;
+					if (o.str != null) o.str = props.getProperty(key, o.str);
+					else o.set(number(props, key, o.value));
+				}
 			}
 			for (Opt o : THEME) o.set(number(props, "theme." + o.id, o.value));
 			for (Hud h : HUDS) {
@@ -806,7 +1629,7 @@ public class ExampleModClient implements ClientModInitializer {
 			Properties props = new Properties();
 			for (Mod m : MODS) {
 				props.setProperty("mod." + m.id, "" + m.on);
-				for (Opt o : m.opts) props.setProperty("opt." + m.id + "." + o.id, "" + o.value);
+				for (Opt o : m.opts) props.setProperty("opt." + m.id + "." + o.id, o.str != null ? o.str : "" + o.value);
 			}
 			for (Opt o : THEME) props.setProperty("theme." + o.id, "" + o.value);
 			for (Hud h : HUDS) {
@@ -824,28 +1647,37 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	static void toggle(GuiGraphicsExtractor g, int x, int y, float anim) {
-		box(g, x, y, 22, 11, 5, anim > 0.5f ? accent() : 0xFF4A4F5C);
-		box(g, x + 1 + (int) (11 * anim), y + 1, 9, 9, 4, 0xFFFFFFFF);
+		box(g, x, y, 22, 11, 5, anim > 0.5f ? accent() : 0xFF3A3F4E);
+		box(g, x + 2 + Math.round(11 * anim), y + 2, 7, 7, 3, 0xFFFFFFFF);
+	}
+
+	static int alpha(int color, int a) {
+		return (color & 0xFFFFFF) | (a << 24);
 	}
 
 	// ================= меню =================
 	static class Menu extends Screen {
 		static int cat = 0;
-		Mod opened;
+		static final String[] ICONS = {"\uE001", "\uE002", "\uE003", "\uE004", "\uE005", "\uE014", "\uE006"};
+		Mod popup;
 		Opt dragOpt;
-		int dragX, scroll, max;
+		EditBox search, input;
+		Opt editing;
+		int dragX, scroll, max, popScroll, popMax;
 		String query = "";
+		float pill = -1;
+		final long openedAt = System.currentTimeMillis();
 
 		Menu() {
 			super(Component.literal("KeroVisual"));
 		}
 
 		int w() {
-			return Math.min(430, width - 10);
+			return Math.min(480, width - 10);
 		}
 
 		int h() {
-			return Math.min(252, height - 10);
+			return Math.min(276, height - 10);
 		}
 
 		int x() {
@@ -856,17 +1688,36 @@ public class ExampleModClient implements ClientModInitializer {
 			return (height - h()) / 2;
 		}
 
+		int catY(int i) {
+			return y() + 68 + i * 21 + (i == CATS.length - 1 ? 14 : 0);
+		}
+
+		int popW() {
+			return 236;
+		}
+
+		int popH() {
+			return Math.min(h() - 24, 40 + (popup.opts.size() + 1) * 26);
+		}
+
 		@Override
 		protected void init() {
-			EditBox search = new EditBox(font, x() + 18, y() + 58, 80, 10, Component.literal("Поиск"));
-			search.setBordered(false);
-			search.setHint(Component.literal("Поиск..."));
+			search = new EditBox(font, -500, -500, 100, 10, Component.literal("Поиск"));
 			search.setResponder(s -> {
 				query = s.toLowerCase(Locale.ROOT);
-				opened = null;
+				popup = null;
 				scroll = 0;
 			});
 			addRenderableWidget(search);
+			input = new EditBox(font, -500, -530, 100, 10, Component.literal("Ввод"));
+			input.setMaxLength(128);
+			input.setResponder(value -> {
+				if (editing != null) {
+					editing.str = value;
+					saveConfig(file("kerovisual"));
+				}
+			});
+			addRenderableWidget(input);
 		}
 
 		List<Mod> shown() {
@@ -880,134 +1731,235 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 
 		boolean settingsPage() {
-			return opened == null && query.isEmpty() && cat == 5;
+			return query.isEmpty() && cat == CATS.length - 1;
 		}
 
 		@Override
 		public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+			long now = System.currentTimeMillis();
 			int x = x(), y = y(), w = w(), h = h();
-			if (dragOpt != null) dragOpt.set(dragOpt.min + (mx - dragX) / 90.0 * (dragOpt.max - dragOpt.min));
-			box(g, x, y, w, h, 10, 0xD81C2130);
-			box(g, x + 6, y + 6, 100, h - 12, 8, 0x90121622);
-			scaled(g, "K", x + 45, y + 10, 3f, accent());
-			write(g, "KeroVisual", x + 56 - width("KeroVisual") / 2, y + 35, 0xFFFFFFFF);
-			write(g, "2.0", x + 56 - width("2.0") / 2, y + 45, accent());
-			box(g, x + 12, y + 55, 88, 14, 4, 0x30FFFFFF);
+			g.fillGradient(0, 0, width, height, alpha(accent(), 0x55), 0x30000008);
+			for (int i = 0; i < 70; i++) {
+				int sx = (int) Math.floorMod(i * 97 + (long) (Math.sin(now / 900.0 + i) * 9), (long) width);
+				int sy = (int) Math.floorMod(i * 53 + now / (28 + i % 5 * 9), (long) height);
+				box(g, sx, sy, 1 + i % 3, 1 + i % 3, 2, alpha(0xFFFFFF, 40 + i % 4 * 35));
+			}
+			float open = Math.min(1f, (now - openedAt) / 180f);
+			float scale = 0.92f + 0.08f * (1 - (1 - open) * (1 - open));
+			g.pose().pushMatrix();
+			g.pose().translate(width / 2f, height / 2f);
+			g.pose().scale(scale, scale);
+			g.pose().translate(-width / 2f, -height / 2f);
+
+			box(g, x - 3, y - 3, w + 6, h + 6, 15, alpha(accent(), 0x30));
+			box(g, x, y, w, h, 12, 0xF00E111B);
+			box(g, x + 5, y + 5, 108, h - 10, 9, 0xFF161A29);
+
+			box(g, x + 13, y + 12, 22, 22, 7, accent());
+			scaled(g, "\uE000", x + 17, y + 16, 1.6f, 0xFFFFFFFF);
+			write(g, "KeroVisual", x + 40, y + 14, 0xFFFFFFFF);
+			scaled(g, "версия 4.0", x + 40, y + 25, 0.75f, accent());
+
+			box(g, x + 11, y + 41, 96, 17, 6, search.isFocused() ? 0x38FFFFFF : 0x18FFFFFF);
+			write(g, "\uE007", x + 16, y + 45, 0xFF9AA0AE);
+			String typed = search.getValue();
+			String caret = search.isFocused() && now / 500 % 2 == 0 ? "|" : "";
+			write(g, typed.isEmpty() && !search.isFocused() ? "Поиск..." : trim(typed, 70) + caret, x + 29, y + 45,
+					typed.isEmpty() ? 0xFF6E7486 : 0xFFFFFFFF);
+
+			scaled(g, "ФУНКЦИИ", x + 14, y + 62, 0.7f, 0xFF5E6478);
+			scaled(g, "ИНСТРУМЕНТЫ", x + 14, catY(CATS.length - 1) - 9, 0.7f, 0xFF5E6478);
+			if (pill < 0) pill = catY(cat);
+			pill += (catY(cat) - pill) * 0.3f;
+			if (query.isEmpty()) box(g, x + 10, Math.round(pill), 98, 19, 6, accent());
 			for (int i = 0; i < CATS.length; i++) {
-				int cy = y + 75 + i * 19;
+				int cy = catY(i);
 				boolean sel = i == cat && query.isEmpty();
-				if (sel) box(g, x + 12, cy, 88, 17, 5, accent() & 0xB0FFFFFF);
-				else if (inside(mx, my, x + 12, cy, 88, 17)) box(g, x + 12, cy, 88, 17, 5, 0x28FFFFFF);
-				write(g, CATS[i], x + 20, cy + 5, sel ? 0xFFFFFFFF : 0xFF9AA0AE);
+				if (!sel && inside(mx, my, x + 10, cy, 98, 19)) box(g, x + 10, cy, 98, 19, 6, 0x20FFFFFF);
+				write(g, ICONS[i], x + 17, cy + 5, sel ? 0xFFFFFFFF : accent());
+				write(g, CATS[i], x + 32, cy + 5, sel ? 0xFFFFFFFF : 0xFFB4B9C8);
 			}
 
-			int rx = x + 114, rw = w - 122;
-			String head = opened != null ? "← " + opened.name : query.isEmpty() ? "Категория: " + CATS[cat] : "Поиск";
-			write(g, head, rx + 2, y + 12, 0xFFFFFFFF);
-			scaled(g, opened != null ? opened.desc : query.isEmpty() ? CAT_DESC[cat] : "Все функции", rx + 2, y + 23, 0.75f, 0xFF9AA0AE);
-			g.fill(rx, y + 32, rx + rw, y + 33, 0x30FFFFFF);
+			int rx = x + 121, rw = w - 129;
+			write(g, query.isEmpty() ? ICONS[cat] : "\uE007", rx + 2, y + 13, accent());
+			scaled(g, query.isEmpty() ? CATS[cat] : "Поиск", rx + 17, y + 11, 1.3f, 0xFFFFFFFF);
+			String sub = query.isEmpty() ? CAT_DESC[cat] : "Найдено: " + shown().size();
+			scaled(g, sub, rx + rw - width(sub) * 0.75f - 2, y + 15, 0.75f, 0xFF8A90A2);
+			g.fillGradient(rx, y + 28, rx + rw, y + 29, alpha(accent(), 0xC0), alpha(accent(), 0x20));
 
-			g.enableScissor(rx, y + 36, rx + rw, y + h - 8);
-			int ry = y + 36 - scroll;
-			if (opened != null) {
-				for (Opt o : opened.opts) {
-					option(g, o, rx, ry, rw, mx, my);
-					ry += 26;
-				}
-			} else if (settingsPage()) {
+			int hx = popup == null ? mx : -1000, hy = popup == null ? my : -1000;
+			g.enableScissor(rx, y + 34, rx + rw, y + h - 8);
+			int ry = y + 34 - scroll;
+			if (settingsPage()) {
 				for (Opt o : THEME) {
-					option(g, o, rx, ry, rw, mx, my);
+					option(g, o, rx, ry, rw, hx, hy);
 					ry += 26;
 				}
-				button(g, "Редактор HUD (двигать и менять размер)", rx, ry, rw, mx, my);
-				button(g, "Сбросить расположение HUD", rx, ry + 26, rw, mx, my);
+				button(g, "Редактор HUD (или просто откройте чат)", rx, ry, rw, hx, hy);
+				button(g, "Сбросить расположение HUD", rx, ry + 26, rw, hx, hy);
 				ry += 52;
 				for (int i = 1; i <= 3; i++) {
-					button(g, "Загрузить конфиг " + i, rx, ry, rw / 2 - 2, mx, my);
-					button(g, "Сохранить в " + i, rx + rw / 2 + 2, ry, rw / 2 - 2, mx, my);
+					button(g, "Загрузить конфиг " + i, rx, ry, rw / 2 - 2, hx, hy);
+					button(g, "Сохранить в " + i, rx + rw / 2 + 2, ry, rw / 2 - 2, hx, hy);
 					ry += 26;
 				}
 			} else {
-				for (Mod m : shown()) {
-					box(g, rx, ry, rw, 31, 6, inside(mx, my, rx, ry, rw, 31) ? 0x38FFFFFF : 0x1CFFFFFF);
-					write(g, m.name, rx + 9, ry + 7, 0xFFFFFFFF);
-					scaled(g, m.desc, rx + 9, ry + 19, 0.75f, 0xFF9AA0AE);
-					if (!m.opts.isEmpty()) write(g, "⚙", rx + rw - 44, ry + 12, accent());
+				List<Mod> mods = shown();
+				int cw = (rw - 7) / 2;
+				for (int i = 0; i < mods.size(); i++) {
+					Mod m = mods.get(i);
+					int bx = rx + (i % 2) * (cw + 5), by = y + 34 - scroll + (i / 2) * 39;
+					if (by > y + h || by + 34 < y + 30) continue;
+					boolean hover = inside(hx, hy, bx, by, cw, 34);
+					box(g, bx, by, cw, 34, 7, hover ? 0xFF262B3F : 0xFF191D2C);
+					if (m.on) box(g, bx + 1, by + 9, 2, 16, 1, accent());
+					write(g, m.name, bx + 9, by + 7, m.on ? 0xFFFFFFFF : 0xFFC3C7D4);
+					scaled(g, trim(m.desc, (int) ((cw - 30) / 0.72f)), bx + 9, by + 21, 0.72f, 0xFF7D8397);
 					m.anim += ((m.on ? 1 : 0) - m.anim) * 0.25f;
-					toggle(g, rx + rw - 30, ry + 10, m.anim);
-					ry += 35;
+					toggle(g, bx + cw - 28, by + 6, m.anim);
+					if (!m.opts.isEmpty()) write(g, "\uE006", bx + cw - 17, by + 21, hover ? accent() : 0xFF6E7486);
 				}
+				ry += (mods.size() + 1) / 2 * 39;
 			}
 			max = Math.max(0, ry + scroll - (y + h - 8));
 			g.disableScissor();
+			if (max > 0) {
+				int track = h - 42, size = Math.max(20, track * track / (track + max));
+				box(g, x + w - 6, y + 34 + (track - size) * scroll / max, 3, size, 1, alpha(accent(), 0xB0));
+			}
+			if (popup != null) popupWindow(g, mx, my);
+			g.pose().popMatrix();
 			super.extractRenderState(g, mx, my, delta);
 		}
 
+		void popupWindow(GuiGraphicsExtractor g, int mx, int my) {
+			int pw = popW(), ph = popH(), px = (width - pw) / 2, py = (height - ph) / 2;
+			box(g, x(), y(), w(), h(), 12, 0xB0000000);
+			box(g, px - 2, py - 2, pw + 4, ph + 4, 12, alpha(accent(), 0x50));
+			box(g, px, py, pw, ph, 10, 0xFF141827);
+			write(g, popup.name, px + 12, py + 11, 0xFFFFFFFF);
+			write(g, "\uE011", px + pw - 20, py + 11, 0xFF9AA0AE);
+			g.fill(px + 8, py + 27, px + pw - 8, py + 28, 0x30FFFFFF);
+			popMax = Math.max(0, (popup.opts.size() + 1) * 26 - (ph - 38));
+			g.enableScissor(px + 7, py + 33, px + pw - 7, py + ph - 5);
+			int ry = py + 33 - popScroll;
+			box(g, px + 8, ry, pw - 16, 23, 6, 0x1CFFFFFF);
+			write(g, "Включено", px + 17, ry + 7, 0xFFFFFFFF);
+			toggle(g, px + pw - 38, ry + 6, popup.on ? 1 : 0);
+			for (Opt o : popup.opts) {
+				ry += 26;
+				option(g, o, px + 8, ry, pw - 16, mx, my);
+			}
+			g.disableScissor();
+		}
+
+		String trim(String s, int limit) {
+			if (width(s) <= limit) return s;
+			while (!s.isEmpty() && width(s + "…") > limit) s = s.substring(0, s.length() - 1);
+			return s + "…";
+		}
+
 		void option(GuiGraphicsExtractor g, Opt o, int rx, int ry, int rw, int mx, int my) {
-			box(g, rx, ry, rw, 23, 6, inside(mx, my, rx, ry, rw, 23) ? 0x38FFFFFF : 0x1CFFFFFF);
-			write(g, o.name, rx + 9, ry + 8, 0xFFFFFFFF);
-			if (o.bool) {
+			box(g, rx, ry, rw, 23, 6, inside(mx, my, rx, ry, rw, 23) ? 0x30FFFFFF : 0x16FFFFFF);
+			write(g, o.name, rx + 9, ry + 7, 0xFFFFFFFF);
+			if (o.str != null) {
+				int bx = rx + rw - 106;
+				box(g, bx, ry + 4, 100, 15, 5, editing == o ? 0x50FFFFFF : 0x22FFFFFF);
+				String value = o.str;
+				while (width(value) > 86) value = value.substring(1);
+				String caret = editing == o && System.currentTimeMillis() / 500 % 2 == 0 ? "|" : "";
+				write(g, value + caret, bx + 5, ry + 7, 0xFFFFFFFF);
+			} else if (o.bool) {
 				toggle(g, rx + rw - 30, ry + 6, (float) o.value);
 			} else if (o.modes != null) {
 				String s = "‹ " + o.text() + " ›";
-				write(g, s, rx + rw - width(s) - 8, ry + 8, accent());
+				write(g, s, rx + rw - width(s) - 8, ry + 7, accent());
 			} else {
-				int sx = rx + rw - 98;
-				box(g, sx, ry + 10, 90, 3, 1, 0xFF4A4F5C);
-				int fill = (int) (90 * (o.value - o.min) / (o.max - o.min));
-				g.fill(sx, ry + 10, sx + fill, ry + 13, accent());
-				box(g, sx + fill - 3, ry + 8, 7, 7, 3, 0xFFFFFFFF);
-				write(g, o.text(), sx - width(o.text()) - 8, ry + 8, 0xFF9AA0AE);
+				int sx = rx + rw - 82;
+				box(g, sx, ry + 10, 72, 3, 1, 0xFF3A3F4E);
+				int fill = (int) (72 * (o.value - o.min) / (o.max - o.min));
+				box(g, sx, ry + 10, fill, 3, 1, accent());
+				box(g, sx + fill - 4, ry + 7, 9, 9, 4, 0xFFFFFFFF);
+				scaled(g, o.text(), sx - width(o.text()) * 0.75f - 8, ry + 8, 0.75f, 0xFF9AA0AE);
 			}
 		}
 
-		void button(GuiGraphicsExtractor g, String text, int bx, int by, int bw, int mx, int my) {
-			box(g, bx, by, bw, 23, 6, inside(mx, my, bx, by, bw, 23) ? accent() & 0xB0FFFFFF : 0x28FFFFFF);
-			write(g, text, bx + (bw - width(text)) / 2, by + 8, 0xFFFFFFFF);
+		void button(GuiGraphicsExtractor g, String label, int bx, int by, int bw, int mx, int my) {
+			box(g, bx, by, bw, 23, 6, inside(mx, my, bx, by, bw, 23) ? accent() : 0xFF1F2436);
+			write(g, label, bx + (bw - width(label)) / 2, by + 7, 0xFFFFFFFF);
 		}
 
 		boolean clickOption(Opt o, int rx, int ry, int rw, double mx, double my, int button) {
 			if (!inside(mx, my, rx, ry, rw, 23)) return false;
+			if (o.str != null) {
+				editing = o;
+				input.setValue(o.str);
+				setFocused(input);
+				click();
+				return true;
+			}
 			if (o.bool) {
 				o.value = o.on() ? 0 : 1;
 			} else if (o.modes != null) {
 				o.value = Math.floorMod(o.i() + (button == 1 ? -1 : 1), o.modes.length);
-			} else if (mx >= rx + rw - 102) {
+			} else if (mx >= rx + rw - 88) {
 				dragOpt = o;
-				dragX = rx + rw - 98;
+				dragX = rx + rw - 82;
+				o.set(o.min + (mx - dragX) / 72.0 * (o.max - o.min));
 			}
+			click();
 			saveConfig(file("kerovisual"));
 			return true;
 		}
 
+		void flip(Mod m) {
+			m.on = !m.on;
+			click();
+			notice(m.name + (m.on ? " включено" : " выключено"));
+			saveConfig(file("kerovisual"));
+		}
+
 		@Override
 		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-			if (super.mouseClicked(event, doubleClick)) return true;
 			double mx = event.x(), my = event.y();
-			int x = x(), y = y(), w = w(), h = h(), rx = x + 114, rw = w - 122;
+			int x = x(), y = y(), w = w(), h = h(), rx = x + 121, rw = w - 129;
+			editing = null;
+			if (popup != null) {
+				int pw = popW(), ph = popH(), px = (width - pw) / 2, py = (height - ph) / 2;
+				if (!inside(mx, my, px, py, pw, ph) || inside(mx, my, px + pw - 28, py + 4, 24, 22)) {
+					popup = null;
+					click();
+					return true;
+				}
+				if (!inside(mx, my, px, py + 33, pw, ph - 38)) return true;
+				int ry = py + 33 - popScroll;
+				if (inside(mx, my, px + 8, ry, pw - 16, 23)) {
+					flip(popup);
+					return true;
+				}
+				for (Opt o : popup.opts) {
+					ry += 26;
+					if (clickOption(o, px + 8, ry, pw - 16, mx, my, event.button())) return true;
+				}
+				return true;
+			}
+			if (inside(mx, my, x + 11, y + 41, 96, 17)) {
+				setFocused(search);
+				return true;
+			}
+			setFocused(null);
 			for (int i = 0; i < CATS.length; i++) {
-				if (inside(mx, my, x + 12, y + 75 + i * 19, 88, 17)) {
+				if (inside(mx, my, x + 10, catY(i), 98, 19)) {
 					cat = i;
-					opened = null;
+					search.setValue("");
 					scroll = 0;
-					query = "";
-					rebuildWidgets();
+					click();
 					return true;
 				}
 			}
-			if (opened != null && inside(mx, my, rx, y + 6, rw, 24)) {
-				opened = null;
-				scroll = 0;
-				return true;
-			}
-			if (!inside(mx, my, rx, y + 36, rw, h - 44)) return false;
-			int ry = y + 36 - scroll;
-			if (opened != null) {
-				for (Opt o : opened.opts) {
-					if (clickOption(o, rx, ry, rw, mx, my, event.button())) return true;
-					ry += 26;
-				}
-			} else if (settingsPage()) {
+			if (!inside(mx, my, rx, y + 34, rw, h - 42)) return false;
+			int ry = y + 34 - scroll;
+			if (settingsPage()) {
 				for (Opt o : THEME) {
 					if (clickOption(o, rx, ry, rw, mx, my, event.button())) return true;
 					ry += 26;
@@ -1041,20 +1993,21 @@ public class ExampleModClient implements ClientModInitializer {
 					ry += 26;
 				}
 			} else {
-				for (Mod m : shown()) {
-					if (inside(mx, my, rx, ry, rw, 31)) {
-						boolean gear = event.button() == 1 || inside(mx, my, rx + rw - 50, ry, 18, 31);
-						if (gear && !m.opts.isEmpty()) {
-							opened = m;
-							scroll = 0;
-						} else {
-							m.on = !m.on;
-							notice(m.name + (m.on ? " включено" : " выключено"));
-							saveConfig(file("kerovisual"));
-						}
-						return true;
+				List<Mod> mods = shown();
+				int cw = (rw - 7) / 2;
+				for (int i = 0; i < mods.size(); i++) {
+					Mod m = mods.get(i);
+					int bx = rx + (i % 2) * (cw + 5), by = y + 34 - scroll + (i / 2) * 39;
+					if (!inside(mx, my, bx, by, cw, 34)) continue;
+					boolean gear = event.button() == 1 || inside(mx, my, bx + cw - 24, by + 18, 24, 16);
+					if (gear) {
+						popup = m;
+						popScroll = 0;
+						click();
+					} else {
+						flip(m);
 					}
-					ry += 35;
+					return true;
 				}
 			}
 			return false;
@@ -1066,12 +2019,19 @@ public class ExampleModClient implements ClientModInitializer {
 				dragOpt = null;
 				saveConfig(file("kerovisual"));
 			}
-			return super.mouseReleased(event);
+			return true;
+		}
+
+		@Override
+		public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+			if (dragOpt != null) dragOpt.set(dragOpt.min + (event.x() - dragX) / 72.0 * (dragOpt.max - dragOpt.min));
+			return true;
 		}
 
 		@Override
 		public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-			scroll = Math.max(0, Math.min(max, scroll - (int) (sy * 18)));
+			if (popup != null) popScroll = Math.max(0, Math.min(popMax, popScroll - (int) (sy * 20)));
+			else scroll = Math.max(0, Math.min(max, scroll - (int) (sy * 26)));
 			return true;
 		}
 
@@ -1099,35 +2059,17 @@ public class ExampleModClient implements ClientModInitializer {
 			g.fill(0, 0, width, height, 0x60000000);
 			g.fill(width / 2, 0, width / 2 + 1, height, 0x30FFFFFF);
 			g.fill(0, height / 2, width, height / 2 + 1, 0x30FFFFFF);
-			if (dragHud != null) {
-				dragHud.x = Math.max(0, Math.min(1, (mx - offX) / width));
-				dragHud.y = Math.max(0, Math.min(1, (my - offY) / height));
-			}
+			if (dragHud != null) moveTo(dragHud, mx - offX, my - offY, width, height);
 			if (Minecraft.getInstance().player != null) {
 				for (Hud h : HUDS) {
 					if (!h.mod.on) continue;
 					drawHud(g, h, true);
-					if (!h.visible) continue;
-					int x = (int) h.px - 1, y = (int) h.py - 1;
-					int w = (int) (h.w * h.size.value) + 2, ht = (int) (h.h * h.size.value) + 2;
-					int c = h == dragHud || inside(mx, my, x, y, w, ht) ? accent() : 0x60FFFFFF;
-					g.fill(x, y, x + w, y + 1, c);
-					g.fill(x, y + ht - 1, x + w, y + ht, c);
-					g.fill(x, y, x + 1, y + ht, c);
-					g.fill(x + w - 1, y, x + w, y + ht, c);
+					if (h.visible) outline(g, h, h == dragHud);
 				}
 			}
 			String help = "Тяните мышью • колесо: размер • ПКМ: сброс • Esc: готово";
 			write(g, help, (width - width(help)) / 2, height / 2 - 40, 0xFFFFFFFF);
 			super.extractRenderState(g, mx, my, delta);
-		}
-
-		Hud under(double mx, double my) {
-			for (int i = HUDS.size() - 1; i >= 0; i--) {
-				Hud h = HUDS.get(i);
-				if (h.mod.on && h.visible && inside(mx, my, h.px, h.py, h.w * h.size.value, h.h * h.size.value)) return h;
-			}
-			return null;
 		}
 
 		@Override

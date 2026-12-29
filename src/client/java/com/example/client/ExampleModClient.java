@@ -21,6 +21,11 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.Camera;
+import net.minecraft.client.User;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -53,12 +58,16 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.EntityHitResult;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.Properties;
 
 public class ExampleModClient implements ClientModInitializer {
@@ -177,7 +186,8 @@ public class ExampleModClient implements ClientModInitializer {
 	static final String[] CATS = {"Бой", "Визуалы", "Интерфейс", "Косметика", "Утилиты", "Хелпер", "Настройки"};
 	static final String[] CAT_DESC = {"Функции для ПвП", "Красота в мире", "Элементы на экране",
 			"Украшения вокруг вас", "Помощники", "Сервер и чат", "Тема, HUD и конфиги"};
-	static final String[] PARTICLES = {"Звёзды", "Крит", "Магия", "Пламя", "Синее пламя", "Сердца", "Искры", "Снег", "Тотем", "Изумруды", "Цвет темы"};
+	static final String[] PARTICLES = {"Звёзды", "Крит", "Магия", "Пламя", "Синее пламя", "Сердца", "Искры", "Снег", "Тотем", "Изумруды", "Цвет темы",
+			"KV Искры", "KV Звёзды", "KV Снежинки", "KV Сакура", "KV Светлячки", "KV Бабочки", "KV Ноты", "KV Кристаллы", "KV Сердца"};
 	static final int[] COLORS = {0xFFA77BFF, 0xFF28DCA0, 0xFF4C9BFF, 0xFFFF5C7A, 0xFFFFA63D, 0xFFFF77D4};
 
 	static final Opt ACCENT = mode("accent", "Цвет темы", 0, "Фиолетовый", "Мятный", "Синий", "Красный", "Оранжевый", "Розовый");
@@ -353,7 +363,14 @@ public class ExampleModClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		createHud();
+		JUMP.o("type").value = FANCY;
+		TRAIL.o("type").value = FANCY + 3;
+		AURA.o("type").value = FANCY + 1;
+		AMBIENT.o("type").value = FANCY + 4;
+		HITFX.o("type").value = FANCY;
+		KILL.o("type").value = FANCY + 5;
 		registerChatMouse();
+		registerMenuButtons();
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			if (MENU.on() && !vanillaTitle && mc.gui.screen() instanceof TitleScreen) mc.gui.setScreen(new KeroTitle());
 		});
@@ -418,7 +435,8 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static void spawn(Opt particle, double x, double y, double z, double vx, double vy, double vz) {
 		Minecraft mc = Minecraft.getInstance();
-		if (mc.level != null) mc.level.addParticle(type(particle.i()), x, y, z, vx, vy, vz);
+		if (particle.i() >= FANCY) fancy(particle.i() - FANCY, x, y, z, vx, vy, vz);
+		else if (mc.level != null) mc.level.addParticle(type(particle.i()), x, y, z, vx, vy, vz);
 	}
 
 	static void burst(Opt particle, LivingEntity e, int count, double power) {
@@ -476,6 +494,7 @@ public class ExampleModClient implements ClientModInitializer {
 			lastLoot = null;
 			freeActive = false;
 			rings.clear();
+			sparks.clear();
 			return;
 		}
 		var p = mc.player;
@@ -648,7 +667,7 @@ public class ExampleModClient implements ClientModInitializer {
 			damageTicks = 30;
 		}
 		lastHealth = health;
-		if (ESP.on && health > 0) {
+		if (ESP.on && health > 0 && mc.player.hasLineOfSight(target)) {
 			int style = ESP.o("style").i();
 			double a = ticks * ESP.o("speed").value, r = target.getBbWidth() + 0.2;
 			double wave = style == 1 ? 0.5 : 0.5 + 0.45 * Math.sin(ticks * 0.15);
@@ -1264,6 +1283,7 @@ public class ExampleModClient implements ClientModInitializer {
 		rightClicks.removeIf(t -> now - t > 1000);
 
 		boolean chat = mc.gui.screen() instanceof ChatScreen;
+		drawSparks(g, mc);
 		for (Hud hud : HUDS) if (hud.mod.on) drawHud(g, hud, chat);
 
 		int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2;
@@ -1662,11 +1682,15 @@ public class ExampleModClient implements ClientModInitializer {
 			for (Mod m : MODS) {
 				m.on = Boolean.parseBoolean(props.getProperty("mod." + m.id, "" + m.on));
 				for (Opt o : m.opts) {
+					// в новой версии частицы один раз заменяются на красивые
+					if (o.id.equals("type") && !m.id.equals("hitsound") && !props.containsKey("v5")) continue;
 					String key = "opt." + m.id + "." + o.id;
 					if (o.str != null) o.str = props.getProperty(key, o.str);
 					else o.set(number(props, key, o.value));
 				}
 			}
+			accounts = props.getProperty("accounts", accounts);
+			nick = props.getProperty("nick", nick);
 			for (Opt o : THEME) o.set(number(props, "theme." + o.id, o.value));
 			for (Hud h : HUDS) {
 				h.x = number(props, "hud." + h.mod.id + ".x", h.x);
@@ -1690,6 +1714,9 @@ public class ExampleModClient implements ClientModInitializer {
 				props.setProperty("hud." + h.mod.id + ".x", "" + h.x);
 				props.setProperty("hud." + h.mod.id + ".y", "" + h.y);
 			}
+			props.setProperty("v5", "1");
+			props.setProperty("accounts", accounts);
+			props.setProperty("nick", nick);
 			props.store(out, "KeroVisual");
 		} catch (Exception e) {
 			notice("Не удалось сохранить конфиг");
@@ -2148,7 +2175,7 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	static class KeroTitle extends Screen {
-		static final String[] ITEMS = {"Одиночная игра", "Сетевая игра", "Настройки игры", "Сменить фон", "Обычное меню", "Выйти из игры"};
+		static final String[] ITEMS = {"Одиночная игра", "Сетевая игра", "Аккаунты", "Настройки игры", "Сменить фон", "Обычное меню", "Выйти из игры"};
 		final float[] glow = new float[ITEMS.length];
 
 		KeroTitle() {
@@ -2156,7 +2183,7 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 
 		int top() {
-			return height / 2 - 48;
+			return height / 2 - 62;
 		}
 
 		@Override
@@ -2179,6 +2206,8 @@ public class ExampleModClient implements ClientModInitializer {
 				write(g, ITEMS[i], (width - width(ITEMS[i])) / 2, y + 6, 0xFFFFFFFF);
 			}
 			write(g, "Фон: " + BACKGROUND.text(), 6, height - 14, 0xC0FFFFFF);
+			String who = "Ник: " + Minecraft.getInstance().getUser().getName();
+			write(g, who, width - width(who) - 6, height - 14, 0xFFFFFFFF);
 			super.extractRenderState(g, mx, my, delta);
 		}
 
@@ -2189,11 +2218,12 @@ public class ExampleModClient implements ClientModInitializer {
 				if (!inside(event.x(), event.y(), width / 2 - 95, top() + i * 25, 190, 21)) continue;
 				if (i == 0) mc.gui.setScreen(new SelectWorldScreen(this));
 				else if (i == 1) mc.gui.setScreen(new JoinMultiplayerScreen(this));
-				else if (i == 2) openOptions(this);
-				else if (i == 3) {
+				else if (i == 2) mc.gui.setScreen(new KeroAccounts(this));
+				else if (i == 3) openOptions(this);
+				else if (i == 4) {
 					BACKGROUND.value = (BACKGROUND.i() + 1) % BACKGROUND.modes.length;
 					saveConfig(file("kerovisual"));
-				} else if (i == 4) {
+				} else if (i == 5) {
 					vanillaTitle = true;
 					mc.gui.setScreen(new TitleScreen());
 				} else {
@@ -2228,6 +2258,304 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 		vanillaTitle = true;
 		mc.gui.setScreen(new TitleScreen());
+	}
+
+	// ================= аккаунты (ники без лицензии) =================
+	static String accounts = "", nick = "";
+	static User originalUser;
+	static Object originalProfile;
+	static boolean nickRestored;
+
+	static boolean setUser(User user, Object profile) {
+		Minecraft mc = Minecraft.getInstance();
+		try {
+			for (var field : Minecraft.class.getDeclaredFields()) {
+				if (field.getType() == User.class) {
+					field.setAccessible(true);
+					field.set(mc, user);
+				}
+			}
+			try {
+				var future = Minecraft.class.getDeclaredField("profileFuture");
+				future.setAccessible(true);
+				future.set(mc, profile);
+			} catch (NoSuchFieldException ignored) {
+			}
+			return true;
+		} catch (Exception e) {
+			return false;
+		}
+	}
+
+	static void rememberOriginal() {
+		if (originalUser != null) return;
+		originalUser = Minecraft.getInstance().getUser();
+		try {
+			var future = Minecraft.class.getDeclaredField("profileFuture");
+			future.setAccessible(true);
+			originalProfile = future.get(Minecraft.getInstance());
+		} catch (Exception ignored) {
+		}
+	}
+
+	static boolean useNick(String name) {
+		rememberOriginal();
+		UUID id = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
+		for (var constructor : User.class.getConstructors()) {
+			Class<?>[] types = constructor.getParameterTypes();
+			Object[] args = new Object[types.length];
+			int strings = 0;
+			for (int i = 0; i < types.length; i++) {
+				if (types[i] == String.class) args[i] = strings++ == 0 ? name : "0";
+				else if (types[i] == UUID.class) args[i] = id;
+				else if (types[i] == Optional.class) args[i] = Optional.empty();
+				else if (types[i].isEnum()) args[i] = types[i].getEnumConstants()[0];
+			}
+			try {
+				if (setUser((User) constructor.newInstance(args), CompletableFuture.completedFuture(null))) {
+					nick = name;
+					saveConfig(file("kerovisual"));
+					return true;
+				}
+			} catch (Exception ignored) {
+			}
+		}
+		return false;
+	}
+
+	static List<String> nicks() {
+		List<String> list = new ArrayList<>();
+		for (String name : accounts.split(",")) if (!name.isEmpty()) list.add(name);
+		return list;
+	}
+
+	static void addButton(Screen screen, String label, int x, int y, Runnable action) {
+		try {
+			var method = Screen.class.getDeclaredMethod("addRenderableWidget", GuiEventListener.class);
+			method.setAccessible(true);
+			method.invoke(screen, Button.builder(Component.literal(label), b -> action.run()).bounds(x, y, 110, 20).build());
+		} catch (Exception ignored) {
+		}
+	}
+
+	static void registerMenuButtons() {
+		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+			boolean title = screen instanceof TitleScreen;
+			if (!title && !(screen instanceof SelectWorldScreen) && !(screen instanceof JoinMultiplayerScreen)) return;
+			addButton(screen, "Ник: " + client.getUser().getName(), 5, 5,
+					() -> client.gui.setScreen(new KeroAccounts(screen)));
+			if (title) {
+				addButton(screen, "Меню Kero", 5, 28, () -> {
+					vanillaTitle = false;
+					MENU.value = 1;
+					saveConfig(file("kerovisual"));
+					client.gui.setScreen(new KeroTitle());
+				});
+			}
+		});
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			if (!nickRestored && mc.gui.screen() != null && mc.level == null) {
+				nickRestored = true;
+				if (!nick.isEmpty()) useNick(nick);
+			}
+		});
+	}
+
+	static class KeroAccounts extends Screen {
+		final Screen parent;
+		EditBox input;
+		String message = "Ники работают в одиночной игре и на серверах без лицензии";
+
+		KeroAccounts(Screen parent) {
+			super(Component.literal("Accounts"));
+			this.parent = parent;
+		}
+
+		@Override
+		protected void init() {
+			input = new EditBox(font, width / 2 - 95, 40, 130, 18, Component.literal("Ник"));
+			input.setMaxLength(16);
+			addRenderableWidget(input);
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {
+			background(g, width, height);
+		}
+
+		void row(GuiGraphicsExtractor g, String label, int x, int y, int w, int mx, int my, boolean selected) {
+			box(g, x, y, w, 19, 6, selected ? accent() : inside(mx, my, x, y, w, 19) ? 0xF02A3048 : 0xD0101526);
+			write(g, label, x + (w - width(label)) / 2, y + 5, 0xFFFFFFFF);
+		}
+
+		@Override
+		public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+			scaled(g, "Аккаунты", width / 2f - width("Аккаунты"), 10, 2f, 0xFFFFFFFF);
+			row(g, "Добавить", width / 2 + 40, 40, 58, mx, my, false);
+			write(g, message, (width - width(message)) / 2, 63, 0xFFD0D4E0);
+			String now = Minecraft.getInstance().getUser().getName();
+			List<String> list = nicks();
+			for (int i = 0; i < list.size(); i++) {
+				row(g, list.get(i), width / 2 - 95, 76 + i * 22, 165, mx, my, list.get(i).equals(now));
+				row(g, "x", width / 2 + 74, 76 + i * 22, 24, mx, my, false);
+			}
+			row(g, "Аккаунт из лаунчера", width / 2 - 95, height - 52, 193, mx, my, nick.isEmpty());
+			row(g, "Назад", width / 2 - 95, height - 28, 193, mx, my, false);
+			super.extractRenderState(g, mx, my, delta);
+		}
+
+		@Override
+		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+			if (super.mouseClicked(event, doubleClick)) return true;
+			double mx = event.x(), my = event.y();
+			List<String> list = nicks();
+			if (inside(mx, my, width / 2 + 40, 40, 58, 19)) {
+				String name = input.getValue().trim();
+				if (!name.matches("[A-Za-z0-9_]{3,16}")) message = "Ник: 3–16 латинских букв, цифр или _";
+				else if (list.size() >= 6) message = "Не больше 6 ников";
+				else {
+					if (!list.contains(name)) list.add(name);
+					accounts = String.join(",", list);
+					message = useNick(name) ? "Теперь вы " + name : "Не получилось сменить ник";
+					input.setValue("");
+				}
+				return true;
+			}
+			for (int i = 0; i < list.size(); i++) {
+				if (inside(mx, my, width / 2 - 95, 76 + i * 22, 165, 19)) {
+					message = useNick(list.get(i)) ? "Теперь вы " + list.get(i) : "Не получилось сменить ник";
+					return true;
+				}
+				if (inside(mx, my, width / 2 + 74, 76 + i * 22, 24, 19)) {
+					list.remove(i);
+					accounts = String.join(",", list);
+					saveConfig(file("kerovisual"));
+					return true;
+				}
+			}
+			if (inside(mx, my, width / 2 - 95, height - 52, 193, 19)) {
+				if (originalUser != null && setUser(originalUser, originalProfile)) message = "Аккаунт из лаунчера";
+				nick = "";
+				saveConfig(file("kerovisual"));
+				return true;
+			}
+			if (inside(mx, my, width / 2 - 95, height - 28, 193, 19)) {
+				onClose();
+				return true;
+			}
+			return false;
+		}
+
+		@Override
+		public void onClose() {
+			Minecraft.getInstance().gui.setScreen(parent);
+		}
+	}
+
+	// ================= свои частицы =================
+	static final int FANCY = 11;
+	static final String[] SHAPES = {"\uE017", "\uE018", "\uE019", "\uE01A", "\uE01B", "\uE01C", "\uE01D", "\uE01E", "\uE012"};
+	static final int[][] PALETTE = {
+			{0xFFFFFF, 0xC9A7FF, 0x8FE3FF}, {0xFFE27A, 0xFFB86B, 0xFFF4C2}, {0xE8F6FF, 0xA9DCFF, 0xFFFFFF},
+			{0xFFB7D5, 0xFF8FC0, 0xFFE0EC}, {0xC8FF7A, 0x7AFFC4, 0xFFF38A}, {0x7AB8FF, 0xC48BFF, 0x6CF0E0},
+			{0xFF8AE2, 0x8AD1FF, 0xB6FF8A}, {0x6FF3FF, 0xB48CFF, 0xFF8FD8}, {0xFF5C8A, 0xFF8FB1, 0xFFC2D4}};
+	static final List<Spark> sparks = new ArrayList<>();
+
+	static class Spark {
+		double x, y, z, vx, vy, vz, phase;
+		long born;
+		float life, size;
+		int shape, color;
+	}
+
+	static void fancy(int shape, double x, double y, double z, double vx, double vy, double vz) {
+		if (sparks.size() >= 450) sparks.remove(0);
+		Spark s = new Spark();
+		s.x = x;
+		s.y = y;
+		s.z = z;
+		s.vx = vx;
+		s.vy = vy;
+		s.vz = vz;
+		s.shape = Math.max(0, Math.min(SHAPES.length - 1, shape));
+		s.phase = Math.random() * Math.PI * 2;
+		s.born = System.currentTimeMillis();
+		s.life = 14 + (float) Math.random() * 18;
+		s.size = 0.11f + (float) Math.random() * 0.09f;
+		s.color = PALETTE[s.shape][(int) (Math.random() * 3)];
+		sparks.add(s);
+	}
+
+	static double cameraValue(Object camera, String name, double fallback) {
+		try {
+			var field = Camera.class.getDeclaredField(name);
+			field.setAccessible(true);
+			return ((Number) field.get(camera)).doubleValue();
+		} catch (Exception e) {
+			return fallback;
+		}
+	}
+
+	static void drawSparks(GuiGraphicsExtractor g, Minecraft mc) {
+		if (sparks.isEmpty()) return;
+		long now = System.currentTimeMillis();
+		sparks.removeIf(s -> now - s.born > s.life * 50);
+		var p = mc.player;
+		double cx = p.getX(), cy = p.getEyeY(), cz = p.getZ();
+		double yaw = p.getYRot(), pitch = p.getXRot(), fov = mc.options.fov().get();
+		try {
+			for (var field : GameRenderer.class.getDeclaredFields()) {
+				if (field.getType() != Camera.class) continue;
+				field.setAccessible(true);
+				Object camera = field.get(mc.gameRenderer);
+				var position = Camera.class.getDeclaredField("position");
+				position.setAccessible(true);
+				var at = (net.minecraft.world.phys.Vec3) position.get(camera);
+				cx = at.x;
+				cy = at.y;
+				cz = at.z;
+				yaw = cameraValue(camera, "yRot", yaw);
+				pitch = cameraValue(camera, "xRot", pitch);
+				fov = cameraValue(camera, "fov", fov);
+				break;
+			}
+		} catch (Exception ignored) {
+		}
+		double a = Math.toRadians(yaw), b = Math.toRadians(pitch);
+		double sa = Math.sin(a), ca = Math.cos(a), sb = Math.sin(b), cb = Math.cos(b);
+		int w = g.guiWidth(), h = g.guiHeight();
+		double focal = h / 2.0 / Math.tan(Math.toRadians(fov) / 2);
+		for (Spark s : sparks) {
+			double t = (now - s.born) / 50.0;
+			double move = (1 - Math.pow(0.9, t)) / 0.1;
+			double fall = s.shape == 2 || s.shape == 3 ? -0.012 : s.shape == 8 || s.shape == 6 ? 0.014 : 0.003;
+			double sway = s.shape >= 2 && s.shape <= 6 ? Math.sin(t / 5 + s.phase) * 0.08 : 0;
+			double dx = s.x + s.vx * move + sway - cx;
+			double dy = s.y + s.vy * move + fall * t - cy;
+			double dz = s.z + s.vz * move + sway - cz;
+			double depth = -dx * sa * cb - dy * sb + dz * ca * cb;
+			if (depth < 0.6 || depth > 28) continue;
+			double sx = w / 2.0 + (-dx * ca - dz * sa) / depth * focal;
+			double sy = h / 2.0 - (-dx * sa * sb + dy * cb + dz * ca * sb) / depth * focal;
+			if (sx < -20 || sy < -20 || sx > w + 20 || sy > h + 20) continue;
+			double part = t / s.life;
+			double fade = Math.max(0, Math.min(1, Math.min(part * 6, (1 - part) * 2.5)));
+			float scale = (float) Math.min(3.5, s.size * focal / depth / 7);
+			float flap = s.shape == 5 ? (float) (0.45 + 0.55 * Math.abs(Math.sin(t * 0.8 + s.phase))) : 1f;
+			float turn = s.shape == 2 || s.shape == 3 ? (float) (t / 14 + s.phase) : s.shape == 0 ? (float) (t / 20) : 0f;
+			String glyph = hasFont() ? SHAPES[s.shape] : "✦";
+			g.pose().pushMatrix();
+			g.pose().translate((float) sx, (float) sy);
+			g.pose().rotate(turn);
+			g.pose().scale(scale * flap, scale);
+			int half = width(glyph) / 2;
+			g.pose().pushMatrix();
+			g.pose().scale(1.9f, 1.9f);
+			write(g, glyph, -half, -4, s.color | ((int) (8 + 55 * fade) << 24));
+			g.pose().popMatrix();
+			write(g, glyph, -half, -4, s.color | ((int) (8 + 245 * fade) << 24));
+			g.pose().popMatrix();
+		}
 	}
 
 	// ================= редактор HUD =================

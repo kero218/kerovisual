@@ -1,18 +1,13 @@
 package com.example.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
-import net.minecraft.client.CameraType;
-import net.minecraft.client.CloudStatus;
-import net.minecraft.world.entity.HumanoidArm;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
@@ -63,7 +58,6 @@ public class ExampleModClient implements ClientModInitializer {
 		final String[] modes;
 		final boolean bool;
 		double value;
-		String str;
 
 		Opt(String id, String name, double value, double min, double max, double step, String[] modes, boolean bool) {
 			this.id = id;
@@ -91,7 +85,7 @@ public class ExampleModClient implements ClientModInitializer {
 
 		String text() {
 			if (modes != null) return modes[i()];
-			return step >= 1 ? "" + i() : String.format(Locale.ROOT, step < 0.1 ? "%.2f" : "%.1f", value);
+			return step >= 1 ? "" + i() : String.format(Locale.ROOT, "%.1f", value);
 		}
 	}
 
@@ -105,12 +99,6 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static Opt mode(String id, String name, int def, String... modes) {
 		return new Opt(id, name, def, 0, modes.length - 1, 1, modes, false);
-	}
-
-	static Opt field(String id, String name, String def) {
-		Opt o = new Opt(id, name, 0, 0, 0, 1, null, false);
-		o.str = def;
-		return o;
 	}
 
 	static class Mod {
@@ -167,9 +155,9 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static final List<Mod> MODS = new ArrayList<>();
 	static final List<Hud> HUDS = new ArrayList<>();
-	static final String[] CATS = {"Бой", "Визуалы", "Интерфейс", "Косметика", "Утилиты", "Хелпер", "Настройки"};
+	static final String[] CATS = {"Бой", "Визуалы", "Интерфейс", "Косметика", "Утилиты", "Настройки"};
 	static final String[] CAT_DESC = {"Функции для ПвП", "Красота в мире", "Элементы на экране",
-			"Украшения вокруг вас", "Помощники", "Сервер и чат", "Тема, HUD и конфиги"};
+			"Украшения вокруг вас", "Помощники", "Тема, HUD и конфиги"};
 	static final String[] PARTICLES = {"Звёзды", "Крит", "Магия", "Пламя", "Синее пламя", "Сердца", "Искры", "Снег", "Тотем", "Изумруды", "Цвет темы"};
 	static final int[] COLORS = {0xFFA77BFF, 0xFF28DCA0, 0xFF4C9BFF, 0xFFFF5C7A, 0xFFFFA63D, 0xFFFF77D4};
 
@@ -200,7 +188,7 @@ public class ExampleModClient implements ClientModInitializer {
 			num("radius", "Максимальный размер", 1.6, 0.5, 3.5, 0.1), num("time", "Длительность", 10, 6, 30, 2), num("count", "Плотность", 32, 12, 72, 4));
 	static final Mod BRIGHT = new Mod(1, "bright", "Full Bright", "Светло даже в темноте", false);
 	static final Mod CROSS = new Mod(1, "cross", "Custom Crosshair", "Свой прицел поверх обычного", false,
-			mode("style", "Стиль", 0, "Точка", "Крест", "Круг"), num("len", "Размер", 3, 1, 8, 1), flag("hide", "Убрать обычный прицел", true));
+			mode("style", "Стиль", 0, "Точка", "Крест", "Круг"), num("len", "Размер", 3, 1, 8, 1));
 	// Интерфейс
 	static final Mod WATER = new Mod(2, "water", "Watermark", "Название, FPS, пинг и время", true,
 			flag("fps", "FPS", true), flag("ping", "Пинг", true), flag("time", "Часы", true));
@@ -212,8 +200,7 @@ public class ExampleModClient implements ClientModInitializer {
 			flag("mouse", "Мышь", true), flag("space", "Пробел", true), flag("cps", "CPS", true));
 	static final Mod ARMOR = new Mod(2, "armor", "Armor HUD", "Прочность брони", true,
 			flag("percent", "Проценты", true), flag("vertical", "Вертикально", false));
-	static final Mod EFFECTS = new Mod(2, "effects", "Potion HUD", "Активные эффекты", true,
-			flag("hide", "Прятать значки игры", true));
+	static final Mod EFFECTS = new Mod(2, "effects", "Potion HUD", "Активные эффекты", true);
 	static final Mod TARGET = new Mod(2, "target", "Target HUD", "Здоровье и экипировка цели", true,
 			num("keep", "Держать, сек", 3, 1, 8, 1), flag("items", "Экипировка", true));
 	static final Mod INVENTORY = new Mod(2, "inv", "Inventory", "Инвентарь на экране", true);
@@ -265,60 +252,6 @@ public class ExampleModClient implements ClientModInitializer {
 	static final Mod SOUNDS = new Mod(4, "sounds", "Menu Sounds", "Щелчки в меню", true,
 			num("vol", "Громкость", 0.3, 0.1, 1, 0.1), num("pitch", "Тон", 1.8, 0.5, 2, 0.1));
 
-	static final Mod FREELOOK = new Mod(4, "freelook", "FreeLook", "Осмотр, пока держите левый Alt", true,
-			flag("third", "Вид от 3-го лица", true));
-	static final Mod NOHURT = new Mod(4, "nohurt", "No Hurt Cam", "Камера не трясётся от урона", false);
-	static final Mod NOOVERLAY = new Mod(4, "nooverlay", "No Overlays", "Без тыквы и тумана портала", false);
-	static final Mod NOBOSS = new Mod(4, "noboss", "No Boss Bar", "Скрыть полоску босса", false);
-	static final Mod SLOTLOCK = new Mod(4, "slotlock", "Slot Lock", "Не даёт выбросить из слота", false,
-			flag("s1", "Слот 1", true), flag("s2", "Слот 2", false), flag("s3", "Слот 3", false), flag("s4", "Слот 4", false),
-			flag("s5", "Слот 5", false), flag("s6", "Слот 6", false), flag("s7", "Слот 7", false), flag("s8", "Слот 8", false),
-			flag("s9", "Слот 9", false));
-	static final Mod FPSBOOST = new Mod(4, "fpsboost", "FPS Boost", "Без теней и облаков", false);
-	static final Mod STREAM = new Mod(4, "stream", "Streamer Mode", "Прячет ник и координаты", false);
-	static final Mod HAND = new Mod(1, "hand", "View Model", "Положение и размер руки", false,
-			num("x", "Вбок", 0, -1, 1, 0.05), num("y", "Вверх", 0, -1, 1, 0.05), num("z", "Вдаль", 0, -1, 1, 0.05),
-			num("scale", "Размер", 1, 0.4, 1.6, 0.05));
-	static final Mod SWING = new Mod(1, "swing", "Swing Animation", "Своя анимация удара", false,
-			mode("style", "Стиль", 1, "Плавная", "Разрез", "Вниз", "Вращение"), num("power", "Сила", 1, 0.3, 1.5, 0.1));
-	static final Mod TIME = new Mod(1, "time", "Time Changer", "Своё время суток только у вас", false,
-			mode("type", "Время", 2, "Утро", "День", "Закат", "Ночь", "Свой час"), num("hour", "Свой час", 18, 0, 23, 1));
-	static final Mod OUTLINE = new Mod(1, "outline", "Block Outline", "Обводка блока под прицелом", false);
-	static final Mod HITBOX = new Mod(0, "hitbox", "Custom Hitbox", "Цветной хитбокс цели", false);
-	static final Mod RADIUS = new Mod(0, "radius", "Item Radius", "Круг, когда предмет в руке", false,
-			num("r", "Радиус", 6, 2, 16, 1));
-	static final Mod TAB = new Mod(2, "tab", "Full Tab List", "До 200 игроков в TAB", true);
-	static final Mod ITEMCOLOR = new Mod(2, "itemcolor", "Item Color", "Цветные рамки в хотбаре", true);
-	static final Mod MASCOT = new Mod(3, "mascot", "Маскот Керо", "Талисман с репликами", true);
-	static final Mod SLIP = new Mod(3, "slip", "Slipstream", "Ветер при полёте на элитрах", true,
-			mode("type", "Частицы", 10, PARTICLES));
-	static final Mod BLINK = new Mod(3, "blink", "Jump Silhouette", "Силуэт на месте прыжка", false,
-			mode("type", "Частицы", 10, PARTICLES));
-	static final Mod FRIENDS = new Mod(5, "friends", "Friends HUD", "J по игроку — в друзья", true,
-			field("list", "Ники через запятую", ""));
-	static final Mod ACCEPT = new Mod(5, "accept", "Auto Accept", "Принимать тп от друзей", false);
-	static final Mod CHATTIME = new Mod(5, "chattime", "Chat Time", "Время у сообщений сервера", true);
-	static final Mod CHATHELP = new Mod(5, "chathelp", "Chat Helper", "Убирает повторы в чате", true);
-	static final Mod AUTOCMD = new Mod(5, "autocmd", "Auto Command", "Команда по таймеру", false,
-			field("cmd", "Команда", "/"), num("sec", "Каждые, сек", 60, 10, 600, 10));
-	static final Mod KEYCMD = new Mod(5, "keycmd", "Key Command", "Команды на клавиши G и H", false,
-			field("g", "Клавиша G", "/spawn"), field("h", "Клавиша H", "/home"));
-	static final Mod AUTOHEAL = new Mod(5, "autoheal", "Auto Heal", "/heal, когда мало здоровья", false,
-			num("hp", "Порог здоровья", 8, 2, 18, 1));
-	static final Mod AUTOFIX = new Mod(5, "autofix", "Auto Fix", "/fix all, когда броня ломается", false,
-			num("pct", "Порог прочности", 15, 5, 50, 5));
-	static final Mod SETHOME = new Mod(5, "sethome", "Set Home", "K — поставить дом", false);
-
-	public static boolean freeActive;
-	public static float freeYaw, freePitch;
-	static CameraType oldCamera;
-	static KeyMapping freeKey;
-	static long lastAuto, lastHeal, lastFix, lastAccept, killAt, lastChatAt;
-	static String lastChat = "";
-	static boolean boosted, oldShadows;
-	static CloudStatus oldClouds;
-	static int oldBlend;
-
 	static final List<double[]> rings = new ArrayList<>();
 	static int combo, comboTicks, lastTotems;
 	static double hitDistance;
@@ -344,12 +277,12 @@ public class ExampleModClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		createHud();
+		registerChatMouse();
 		loadConfig(file("kerovisual"));
 		KeyMapping menuKey = bind("KeroVisual Menu", InputConstants.KEY_RSHIFT);
 		KeyMapping pointKey = bind("KeroVisual Point", InputConstants.KEY_B);
 		zoomKey = bind("KeroVisual Zoom", InputConstants.KEY_C);
 		KeyMapping cordKey = bind("KeroVisual Send Coords", InputConstants.KEY_N);
-		registerExtras();
 
 		ClientReceiveMessageEvents.GAME.register((message, overlayMessage) -> {
 			if (!overlayMessage) mention(message.getString());
@@ -461,7 +394,6 @@ public class ExampleModClient implements ClientModInitializer {
 			target = attacked = null;
 			point = null;
 			lastLoot = null;
-			freeActive = false;
 			rings.clear();
 			return;
 		}
@@ -483,10 +415,6 @@ public class ExampleModClient implements ClientModInitializer {
 		boolean ground = p.onGround();
 		if (JUMP.on && wasGround && !ground && p.getDeltaMovement().y > 0) {
 			rings.add(new double[]{p.getX(), p.getY() + 0.1, p.getZ(), 0});
-		}
-		if (BLINK.on && wasGround && !ground && p.getDeltaMovement().y > 0) {
-			double half = p.getBbWidth() / 2;
-			edges(BLINK.o("type"), p.getX() - half, p.getY(), p.getZ() - half, half * 2, p.getBbHeight(), half * 2);
 		}
 		wasGround = ground;
 		jumpRings();
@@ -630,7 +558,6 @@ public class ExampleModClient implements ClientModInitializer {
 					if (KILL.o("sound").on()) mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 0.6f);
 				}
 				notice("Цель повержена");
-				killAt = System.currentTimeMillis();
 				attacked = null;
 			}
 		}
@@ -709,7 +636,28 @@ public class ExampleModClient implements ClientModInitializer {
 		return !s.isEmpty() && s.charAt(0) >= 0xE000 && s.charAt(0) < 0xE100;
 	}
 
+	static boolean fontFound;
+	static long fontChecked;
+
+	static boolean hasFont() {
+		long now = System.currentTimeMillis();
+		if (now - fontChecked > 2000) {
+			fontChecked = now;
+			var resources = Minecraft.getInstance().getResourceManager();
+			fontFound = resources.getResource(Identifier.fromNamespaceAndPath("modid", "font/ui.json")).isPresent()
+					&& resources.getResource(Identifier.fromNamespaceAndPath("modid", "font/ui.ttf")).isPresent();
+		}
+		return fontFound;
+	}
+
 	static Component text(String s) {
+		if (!hasFont()) {
+			if (isIcon(s)) {
+				char c = s.charAt(0);
+				s = c == '\uE000' ? "K" : c == '\uE010' ? "▲" : c == '\uE011' ? "x" : "•";
+			}
+			return Component.literal(s);
+		}
 		return SMOOTH.on() || isIcon(s) ? Component.literal(s).withStyle(UI) : Component.literal(s);
 	}
 
@@ -769,7 +717,6 @@ public class ExampleModClient implements ClientModInitializer {
 
 	static void createHud() {
 		createExtraHud();
-		createHelperHud();
 		new Hud(WATER, 0, 0, (g, preview) -> {
 			Minecraft mc = Minecraft.getInstance();
 			List<String[]> parts = new ArrayList<>();
@@ -789,7 +736,7 @@ public class ExampleModClient implements ClientModInitializer {
 		new Hud(COORDS, 0, 0.08, (g, preview) -> {
 			var p = Minecraft.getInstance().player;
 			List<String[]> parts = new ArrayList<>();
-			parts.add(new String[]{"\uE00B", STREAM.on ? "скрыто" : p.getBlockX() + ", " + p.getBlockY() + ", " + p.getBlockZ()});
+			parts.add(new String[]{"\uE00B", p.getBlockX() + ", " + p.getBlockY() + ", " + p.getBlockZ()});
 			if (COORDS.o("dir").on()) parts.add(new String[]{"\uE00C", p.getDirection().getName()});
 			if (COORDS.o("bps").on()) parts.add(new String[]{"\uE00D", String.format(Locale.ROOT, "%.1f", speed)});
 			return new int[]{bar(g, 0, parts), 16};
@@ -996,11 +943,31 @@ public class ExampleModClient implements ClientModInitializer {
 		g.fill(x + w - 1, y + 3, x + w, y + ht - 3, c);
 	}
 
+	static boolean mouseLeft, mouseRight;
+
+	static void registerChatMouse() {
+		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+			if (!(screen instanceof ChatScreen)) return;
+			mouseLeft = mouseRight = false;
+			ScreenMouseEvents.allowMouseClick(screen).register((current, event) -> {
+				if (under(event.x(), event.y()) == null) return true;
+				if (event.button() == 1) mouseRight = true;
+				else mouseLeft = true;
+				return false;
+			});
+			ScreenMouseEvents.allowMouseRelease(screen).register((current, event) -> {
+				if (event.button() == 1) mouseRight = false;
+				else mouseLeft = false;
+				return true;
+			});
+		});
+	}
+
 	static void chatDrag(GuiGraphicsExtractor g, Minecraft mc) {
 		var window = mc.getWindow();
 		double mx = mc.mouseHandler.xpos() * g.guiWidth() / window.getScreenWidth();
 		double my = mc.mouseHandler.ypos() * g.guiHeight() / window.getScreenHeight();
-		boolean l = mc.mouseHandler.isLeftPressed(), r = mc.mouseHandler.isRightPressed();
+		boolean l = mouseLeft, r = mouseRight;
 		if ((l && !chatLeft) || (r && !chatRight)) {
 			held = under(mx, my);
 			if (held != null) {
@@ -1063,7 +1030,7 @@ public class ExampleModClient implements ClientModInitializer {
 			Minecraft mc = Minecraft.getInstance();
 			boolean fight = attacked != null && attackedTicks > 0;
 			LocalTime t = LocalTime.now();
-			String title = fight ? attacked.getName().getString() : STREAM.on ? "Игрок" : mc.player.getName().getString();
+			String title = fight ? attacked.getName().getString() : mc.player.getName().getString();
 			String side = fight ? String.format(Locale.ROOT, "%.1f HP", attacked.getHealth())
 					: String.format("%02d:%02d", t.getHour(), t.getMinute());
 			int goal = Math.max(fight ? 150 : 90, width(title) + width(side) + 50);
@@ -1216,7 +1183,6 @@ public class ExampleModClient implements ClientModInitializer {
 		if (chat) chatDrag(g, mc);
 		else held = null;
 		useRing(g, mc, cx, cy);
-		if (ITEMCOLOR.on) itemFrames(g, mc, cx);
 		if (NOTIFY.on && now < noteUntil) {
 			int w = width(note) + 26, top = ISLAND.on ? 52 : 24;
 			panel(g, cx - w / 2, top, w, 18);
@@ -1254,340 +1220,6 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 	}
 
-	// ================= новые функции =================
-	static void registerExtras() {
-		freeKey = bind("KeroVisual FreeLook", InputConstants.KEY_LALT);
-		KeyMapping friendKey = bind("KeroVisual Friend", InputConstants.KEY_J);
-		KeyMapping homeKey = bind("KeroVisual Home", InputConstants.KEY_K);
-		KeyMapping cmdG = bind("KeroVisual Command 1", InputConstants.KEY_G);
-		KeyMapping cmdH = bind("KeroVisual Command 2", InputConstants.KEY_H);
-		ClientTickEvents.START_CLIENT_TICK.register(mc -> slotLock(mc));
-		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-			if (mc.player == null || mc.level == null) return;
-			while (friendKey.consumeClick()) toggleFriend(mc);
-			while (homeKey.consumeClick()) if (SETHOME.on) send("/sethome");
-			while (cmdG.consumeClick()) if (KEYCMD.on) send(KEYCMD.o("g").str);
-			while (cmdH.consumeClick()) if (KEYCMD.on) send(KEYCMD.o("h").str);
-			helpers(mc);
-		});
-		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlayMessage) -> overlayMessage || !repeated(message.getString()));
-		ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlayMessage) -> overlayMessage ? message : stamp(message));
-		ClientReceiveMessageEvents.GAME.register((message, overlayMessage) -> {
-			if (!overlayMessage) autoAccept(message.getString());
-		});
-		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) -> autoAccept(message.getString()));
-	}
-
-	static void send(String text) {
-		var p = Minecraft.getInstance().player;
-		if (p == null || text == null) return;
-		text = text.trim();
-		if (text.isEmpty() || text.equals("/")) return;
-		if (text.startsWith("/")) p.connection.sendCommand(text.substring(1));
-		else p.connection.sendChat(text);
-	}
-
-	static List<String> friends() {
-		List<String> list = new ArrayList<>();
-		for (String name : FRIENDS.o("list").str.split(",")) {
-			if (!name.trim().isEmpty()) list.add(name.trim());
-		}
-		return list;
-	}
-
-	static void toggleFriend(Minecraft mc) {
-		if (!FRIENDS.on || !(mc.hitResult instanceof EntityHitResult r) || !(r.getEntity() instanceof Player other)) return;
-		String name = other.getName().getString();
-		List<String> list = friends();
-		boolean removed = list.remove(name);
-		if (!removed) list.add(name);
-		FRIENDS.o("list").str = String.join(",", list);
-		saveConfig(file("kerovisual"));
-		notice(removed ? name + " удалён из друзей" : name + " добавлен в друзья");
-	}
-
-	static boolean repeated(String message) {
-		if (!CHATHELP.on || message.isBlank()) return false;
-		long now = System.currentTimeMillis();
-		boolean same = message.equals(lastChat) && now - lastChatAt < 10000;
-		lastChat = message;
-		lastChatAt = now;
-		return same;
-	}
-
-	static Component stamp(Component message) {
-		if (!CHATTIME.on) return message;
-		LocalTime t = LocalTime.now();
-		return Component.empty().append(Component.literal(String.format("§7[%02d:%02d] §r", t.getHour(), t.getMinute()))).append(message);
-	}
-
-	static void autoAccept(String message) {
-		if (!ACCEPT.on) return;
-		String lower = message.toLowerCase(Locale.ROOT);
-		if (!lower.contains("телепорт") && !lower.contains("tpa")) return;
-		for (String name : friends()) {
-			if (lower.contains(name.toLowerCase(Locale.ROOT)) && System.currentTimeMillis() - lastAccept > 3000) {
-				lastAccept = System.currentTimeMillis();
-				send("/tpaccept");
-				notice("Принят телепорт от " + name);
-				return;
-			}
-		}
-	}
-
-	static void slotLock(Minecraft mc) {
-		if (!SLOTLOCK.on || mc.player == null || mc.gui.screen() != null) return;
-		int slot = mc.player.getInventory().getSelectedSlot();
-		if (!SLOTLOCK.o("s" + (slot + 1)).on()) return;
-		while (mc.options.keyDrop.consumeClick()) notice("Слот " + (slot + 1) + " заблокирован");
-	}
-
-	static void edges(Opt particle, double x, double y, double z, double dx, double dy, double dz) {
-		for (int i = 0; i <= 6; i++) {
-			double t = i / 6.0;
-			for (int a = 0; a < 2; a++) {
-				for (int b = 0; b < 2; b++) {
-					spawn(particle, x + t * dx, y + a * dy, z + b * dz, 0, 0, 0);
-					spawn(particle, x + a * dx, y + t * dy, z + b * dz, 0, 0, 0);
-					spawn(particle, x + a * dx, y + b * dy, z + t * dz, 0, 0, 0);
-				}
-			}
-		}
-	}
-
-	static final Opt DUST = mode("type", "Частицы", 10, PARTICLES);
-
-	static void helpers(Minecraft mc) {
-		var p = mc.player;
-		var options = mc.options;
-		long now = System.currentTimeMillis();
-
-		boolean look = FREELOOK.on && freeKey.isDown();
-		if (look && !freeActive) {
-			freeYaw = p.getYRot();
-			freePitch = p.getXRot();
-			oldCamera = options.getCameraType();
-			if (FREELOOK.o("third").on()) options.setCameraType(CameraType.THIRD_PERSON_BACK);
-			freeActive = true;
-		} else if (!look && freeActive) {
-			freeActive = false;
-			if (oldCamera != null) options.setCameraType(oldCamera);
-		}
-
-		if (!AUTOCMD.on) lastAuto = 0;
-		else if (lastAuto == 0) lastAuto = now;
-		else if (now - lastAuto > AUTOCMD.o("sec").i() * 1000L) {
-			lastAuto = now;
-			send(AUTOCMD.o("cmd").str);
-		}
-		if (AUTOHEAL.on && p.getHealth() > 0 && p.getHealth() <= AUTOHEAL.o("hp").i() && now - lastHeal > 10000) {
-			lastHeal = now;
-			send("/heal");
-		}
-		if (AUTOFIX.on && now - lastFix > 60000) {
-			for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
-				ItemStack stack = p.getItemBySlot(slot);
-				if (!stack.isDamageableItem() || stack.getMaxDamage() == 0) continue;
-				if (100 * (stack.getMaxDamage() - stack.getDamageValue()) / stack.getMaxDamage() < AUTOFIX.o("pct").i()) {
-					lastFix = now;
-					send("/fix all");
-					break;
-				}
-			}
-		}
-
-		if (FPSBOOST.on && !boosted) {
-			oldShadows = options.entityShadows().get();
-			oldClouds = options.cloudStatus().get();
-			oldBlend = options.biomeBlendRadius().get();
-			options.entityShadows().set(false);
-			options.cloudStatus().set(CloudStatus.OFF);
-			options.biomeBlendRadius().set(0);
-			boosted = true;
-		} else if (!FPSBOOST.on && boosted) {
-			options.entityShadows().set(oldShadows);
-			options.cloudStatus().set(oldClouds);
-			options.biomeBlendRadius().set(oldBlend);
-			boosted = false;
-		}
-
-		if (SLIP.on && p.isFallFlying() && ticks % 2 == 0) {
-			double yaw = Math.toRadians(p.getYRot());
-			for (int side = -1; side <= 1; side += 2) {
-				spawn(SLIP.o("type"), p.getX() + Math.cos(yaw) * side, p.getY() + 0.4, p.getZ() + Math.sin(yaw) * side, 0, 0, 0);
-			}
-		}
-		if (OUTLINE.on && ticks % 4 == 0 && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-			BlockPos pos = hit.getBlockPos();
-			edges(DUST, pos.getX() - 0.01, pos.getY() - 0.01, pos.getZ() - 0.01, 1.02, 1.02, 1.02);
-		}
-		if (HITBOX.on && target != null && ticks % 3 == 0) {
-			double half = target.getBbWidth() / 2;
-			edges(DUST, target.getX() - half, target.getY(), target.getZ() - half, half * 2, target.getBbHeight(), half * 2);
-		}
-		if (RADIUS.on && ticks % 6 == 0 && !p.getMainHandItem().isEmpty()) {
-			double r = RADIUS.o("r").value;
-			for (int i = 0; i < 48; i++) {
-				double a = i * Math.PI / 24;
-				spawn(DUST, p.getX() + Math.cos(a) * r, p.getY() + 0.15, p.getZ() + Math.sin(a) * r, 0, 0, 0);
-			}
-		}
-	}
-
-	static void frame(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		g.fill(x, y, x + size, y + 1, color);
-		g.fill(x, y + size - 1, x + size, y + size, color);
-		g.fill(x, y, x + 1, y + size, color);
-		g.fill(x + size - 1, y, x + size, y + size, color);
-	}
-
-	static void itemFrames(GuiGraphicsExtractor g, Minecraft mc, int cx) {
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = mc.player.getInventory().getItem(i);
-			int color = s.is(Items.TOTEM_OF_UNDYING) ? 0xFFFFE14D
-					: s.is(Items.ENCHANTED_GOLDEN_APPLE) ? 0xFFFF55FF
-					: s.is(Items.GOLDEN_APPLE) ? 0xFFFFA500
-					: s.is(Items.ENDER_PEARL) ? 0xFF2FE0C0
-					: s.is(Items.MACE) ? 0xFFB9C4D8 : 0;
-			if (color != 0) frame(g, cx - 90 + i * 20 + 1, g.guiHeight() - 20, 18, color);
-		}
-	}
-
-	static void createHelperHud() {
-		new Hud(FRIENDS, 1, 0.58, (g, preview) -> {
-			Minecraft mc = Minecraft.getInstance();
-			List<String> lines = new ArrayList<>();
-			for (String name : friends()) {
-				boolean online = mc.getConnection() != null && mc.getConnection().getPlayerInfo(name) != null;
-				if (lines.size() < 6) lines.add((online ? "§a● " : "§8● ") + "§r" + name);
-			}
-			if (lines.isEmpty() && preview) lines.add("§a● §rДруг");
-			return list(g, "\uE012", lines);
-		});
-
-		new Hud(MASCOT, 0.15, 0.42, (g, preview) -> {
-			Minecraft mc = Minecraft.getInstance();
-			var p = mc.player;
-			long now = System.currentTimeMillis();
-			String say = null;
-			if (now - killAt < 3000) say = "Красавчик!";
-			else if (p.getHealth() <= 6) say = "Осторожно!";
-			else if (attackedTicks > 85) say = "Вжух!";
-			else if (now % 30000 < 5000) {
-				say = switch ((int) (now / 30000 % 4)) {
-					case 0 -> "играй — кайфуй";
-					case 1 -> STREAM.on ? "Привет!" : "Привет, " + p.getName().getString() + "!";
-					case 2 -> "Не забудь попить воды";
-					default -> "Я Керо :3";
-				};
-			}
-			int y = 3 + (int) Math.round(Math.sin(now / 450.0) * 2);
-			box(g, 4, y, 10, 12, 3, accent());
-			box(g, 22, y, 10, 12, 3, accent());
-			box(g, 7, y + 3, 4, 5, 2, 0xFFFF9EC4);
-			box(g, 25, y + 3, 4, 5, 2, 0xFFFF9EC4);
-			box(g, 1, y + 6, 34, 28, 12, accent());
-			box(g, 5, y + 11, 26, 19, 8, 0xFF151827);
-			boolean blink = now % 3200 < 140;
-			for (int eye = 10; eye <= 21; eye += 11) {
-				if (blink) {
-					g.fill(eye, y + 18, eye + 5, y + 19, 0xFFFFFFFF);
-				} else {
-					box(g, eye, y + 15, 5, 7, 2, 0xFFFFFFFF);
-					box(g, eye + 2, y + 17, 2, 3, 1, 0xFF151827);
-				}
-			}
-			box(g, 16, y + 23, 4, 2, 1, 0xFFFF9EC4);
-			box(g, 6, y + 31, 8, 6, 3, accent());
-			box(g, 22, y + 31, 8, 6, 3, accent());
-			int w = 36;
-			if (say != null) {
-				int bubble = width(say) + 14;
-				box(g, 40, 3, bubble, 18, 8, 0xF0FFFFFF);
-				box(g, 37, 14, 6, 6, 2, 0xF0FFFFFF);
-				write(g, say, 47, 8, 0xFF151827);
-				w = 40 + bubble;
-			}
-			return new int[]{w, 42};
-		});
-	}
-
-	// ================= для миксинов =================
-	public static boolean turnFree(double yaw, double pitch) {
-		if (!freeActive) return false;
-		freeYaw += (float) yaw * 0.15f;
-		freePitch = Math.max(-90f, Math.min(90f, freePitch + (float) pitch * 0.15f));
-		return true;
-	}
-
-	public static void hand(PoseStack pose, HumanoidArm arm) {
-		if (!HAND.on) return;
-		int side = arm == HumanoidArm.RIGHT ? 1 : -1;
-		pose.translate(side * (float) HAND.o("x").value, (float) HAND.o("y").value, -(float) HAND.o("z").value);
-		float scale = (float) HAND.o("scale").value;
-		pose.scale(scale, scale, scale);
-	}
-
-	public static boolean swing(PoseStack pose, HumanoidArm arm, float attack) {
-		if (!SWING.on) return false;
-		int side = arm == HumanoidArm.RIGHT ? 1 : -1;
-		float power = (float) SWING.o("power").value;
-		float wave = (float) Math.sin(Math.sqrt(attack) * Math.PI);
-		int style = SWING.o("style").i();
-		if (style == 0) {
-			pose.mulPose(Axis.YP.rotationDegrees(side * 45));
-			pose.mulPose(Axis.XP.rotationDegrees(wave * -45 * power));
-			pose.mulPose(Axis.YP.rotationDegrees(side * -45));
-		} else if (style == 1) {
-			pose.mulPose(Axis.YP.rotationDegrees(side * 45));
-			pose.mulPose(Axis.ZP.rotationDegrees(side * wave * -60 * power));
-			pose.mulPose(Axis.XP.rotationDegrees(wave * -35 * power));
-			pose.mulPose(Axis.YP.rotationDegrees(side * -45));
-		} else if (style == 2) {
-			pose.translate(0f, wave * -0.15f * power, 0f);
-			pose.mulPose(Axis.XP.rotationDegrees(wave * -100 * power));
-		} else {
-			pose.mulPose(Axis.XP.rotationDegrees(attack * -360));
-		}
-		return true;
-	}
-
-	public static boolean hideCrosshair() {
-		return CROSS.on && CROSS.o("hide").on();
-	}
-
-	public static boolean hideEffects() {
-		return EFFECTS.on && EFFECTS.o("hide").on();
-	}
-
-	public static boolean hideOverlays() {
-		return NOOVERLAY.on;
-	}
-
-	public static boolean noHurtCam() {
-		return NOHURT.on;
-	}
-
-	public static boolean hideBoss() {
-		return NOBOSS.on;
-	}
-
-	public static long tabLimit(long original) {
-		return TAB.on ? 200L : original;
-	}
-
-	public static long time(long original) {
-		if (!TIME.on) return original;
-		long wanted = switch (TIME.o("type").i()) {
-			case 0 -> 500L;
-			case 1 -> 6000L;
-			case 2 -> 12500L;
-			case 3 -> 18000L;
-			default -> Math.floorMod(TIME.o("hour").i() - 6, 24) * 1000L;
-		};
-		return original - Math.floorMod(original, 24000L) + wanted;
-	}
-
 	// ================= конфиг =================
 	static Path file(String name) {
 		return FabricLoader.getInstance().getConfigDir().resolve(name + ".properties");
@@ -1607,11 +1239,7 @@ public class ExampleModClient implements ClientModInitializer {
 			props.load(in);
 			for (Mod m : MODS) {
 				m.on = Boolean.parseBoolean(props.getProperty("mod." + m.id, "" + m.on));
-				for (Opt o : m.opts) {
-					String key = "opt." + m.id + "." + o.id;
-					if (o.str != null) o.str = props.getProperty(key, o.str);
-					else o.set(number(props, key, o.value));
-				}
+				for (Opt o : m.opts) o.set(number(props, "opt." + m.id + "." + o.id, o.value));
 			}
 			for (Opt o : THEME) o.set(number(props, "theme." + o.id, o.value));
 			for (Hud h : HUDS) {
@@ -1629,7 +1257,7 @@ public class ExampleModClient implements ClientModInitializer {
 			Properties props = new Properties();
 			for (Mod m : MODS) {
 				props.setProperty("mod." + m.id, "" + m.on);
-				for (Opt o : m.opts) props.setProperty("opt." + m.id + "." + o.id, o.str != null ? o.str : "" + o.value);
+				for (Opt o : m.opts) props.setProperty("opt." + m.id + "." + o.id, "" + o.value);
 			}
 			for (Opt o : THEME) props.setProperty("theme." + o.id, "" + o.value);
 			for (Hud h : HUDS) {
@@ -1658,11 +1286,10 @@ public class ExampleModClient implements ClientModInitializer {
 	// ================= меню =================
 	static class Menu extends Screen {
 		static int cat = 0;
-		static final String[] ICONS = {"\uE001", "\uE002", "\uE003", "\uE004", "\uE005", "\uE014", "\uE006"};
+		static final String[] ICONS = {"\uE001", "\uE002", "\uE003", "\uE004", "\uE005", "\uE006"};
 		Mod popup;
 		Opt dragOpt;
-		EditBox search, input;
-		Opt editing;
+		EditBox search;
 		int dragX, scroll, max, popScroll, popMax;
 		String query = "";
 		float pill = -1;
@@ -1689,7 +1316,7 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 
 		int catY(int i) {
-			return y() + 68 + i * 21 + (i == CATS.length - 1 ? 14 : 0);
+			return y() + 70 + i * 22 + (i == 5 ? 16 : 0);
 		}
 
 		int popW() {
@@ -1709,15 +1336,6 @@ public class ExampleModClient implements ClientModInitializer {
 				scroll = 0;
 			});
 			addRenderableWidget(search);
-			input = new EditBox(font, -500, -530, 100, 10, Component.literal("Ввод"));
-			input.setMaxLength(128);
-			input.setResponder(value -> {
-				if (editing != null) {
-					editing.str = value;
-					saveConfig(file("kerovisual"));
-				}
-			});
-			addRenderableWidget(input);
 		}
 
 		List<Mod> shown() {
@@ -1731,7 +1349,7 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 
 		boolean settingsPage() {
-			return query.isEmpty() && cat == CATS.length - 1;
+			return query.isEmpty() && cat == 5;
 		}
 
 		@Override
@@ -1758,7 +1376,7 @@ public class ExampleModClient implements ClientModInitializer {
 			box(g, x + 13, y + 12, 22, 22, 7, accent());
 			scaled(g, "\uE000", x + 17, y + 16, 1.6f, 0xFFFFFFFF);
 			write(g, "KeroVisual", x + 40, y + 14, 0xFFFFFFFF);
-			scaled(g, "версия 4.0", x + 40, y + 25, 0.75f, accent());
+			scaled(g, "версия 3.0", x + 40, y + 25, 0.75f, accent());
 
 			box(g, x + 11, y + 41, 96, 17, 6, search.isFocused() ? 0x38FFFFFF : 0x18FFFFFF);
 			write(g, "\uE007", x + 16, y + 45, 0xFF9AA0AE);
@@ -1768,7 +1386,7 @@ public class ExampleModClient implements ClientModInitializer {
 					typed.isEmpty() ? 0xFF6E7486 : 0xFFFFFFFF);
 
 			scaled(g, "ФУНКЦИИ", x + 14, y + 62, 0.7f, 0xFF5E6478);
-			scaled(g, "ИНСТРУМЕНТЫ", x + 14, catY(CATS.length - 1) - 9, 0.7f, 0xFF5E6478);
+			scaled(g, "ИНСТРУМЕНТЫ", x + 14, catY(5) - 9, 0.7f, 0xFF5E6478);
 			if (pill < 0) pill = catY(cat);
 			pill += (catY(cat) - pill) * 0.3f;
 			if (query.isEmpty()) box(g, x + 10, Math.round(pill), 98, 19, 6, accent());
@@ -1862,14 +1480,7 @@ public class ExampleModClient implements ClientModInitializer {
 		void option(GuiGraphicsExtractor g, Opt o, int rx, int ry, int rw, int mx, int my) {
 			box(g, rx, ry, rw, 23, 6, inside(mx, my, rx, ry, rw, 23) ? 0x30FFFFFF : 0x16FFFFFF);
 			write(g, o.name, rx + 9, ry + 7, 0xFFFFFFFF);
-			if (o.str != null) {
-				int bx = rx + rw - 106;
-				box(g, bx, ry + 4, 100, 15, 5, editing == o ? 0x50FFFFFF : 0x22FFFFFF);
-				String value = o.str;
-				while (width(value) > 86) value = value.substring(1);
-				String caret = editing == o && System.currentTimeMillis() / 500 % 2 == 0 ? "|" : "";
-				write(g, value + caret, bx + 5, ry + 7, 0xFFFFFFFF);
-			} else if (o.bool) {
+			if (o.bool) {
 				toggle(g, rx + rw - 30, ry + 6, (float) o.value);
 			} else if (o.modes != null) {
 				String s = "‹ " + o.text() + " ›";
@@ -1891,13 +1502,6 @@ public class ExampleModClient implements ClientModInitializer {
 
 		boolean clickOption(Opt o, int rx, int ry, int rw, double mx, double my, int button) {
 			if (!inside(mx, my, rx, ry, rw, 23)) return false;
-			if (o.str != null) {
-				editing = o;
-				input.setValue(o.str);
-				setFocused(input);
-				click();
-				return true;
-			}
 			if (o.bool) {
 				o.value = o.on() ? 0 : 1;
 			} else if (o.modes != null) {
@@ -1923,7 +1527,6 @@ public class ExampleModClient implements ClientModInitializer {
 		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
 			double mx = event.x(), my = event.y();
 			int x = x(), y = y(), w = w(), h = h(), rx = x + 121, rw = w - 129;
-			editing = null;
 			if (popup != null) {
 				int pw = popW(), ph = popH(), px = (width - pw) / 2, py = (height - ph) / 2;
 				if (!inside(mx, my, px, py, pw, ph) || inside(mx, my, px + pw - 28, py + 4, 24, 22)) {

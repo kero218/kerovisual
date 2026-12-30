@@ -58,6 +58,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.EntityHitResult;
 
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -328,6 +332,9 @@ public class ExampleModClient implements ClientModInitializer {
 			num("pct", "Порог прочности", 15, 5, 50, 5));
 	static final Mod SETHOME = new Mod(5, "sethome", "Set Home", "K — поставить дом", false);
 
+	static final Mod DISCORD = new Mod(4, "discord", "Discord Status", "Активность KeroVisual в Discord", true,
+			field("id", "Application ID", ""));
+
 	public static boolean freeActive;
 	public static float freeYaw, freePitch;
 	static CameraType oldCamera;
@@ -371,6 +378,9 @@ public class ExampleModClient implements ClientModInitializer {
 		KILL.o("type").value = FANCY + 5;
 		registerChatMouse();
 		registerMenuButtons();
+		Thread discord = new Thread(ExampleModClient::discordLoop, "KeroVisual-Discord");
+		discord.setDaemon(true);
+		discord.start();
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			if (MENU.on() && !vanillaTitle && mc.gui.screen() instanceof TitleScreen) mc.gui.setScreen(new KeroTitle());
 		});
@@ -2555,6 +2565,67 @@ public class ExampleModClient implements ClientModInitializer {
 			g.pose().popMatrix();
 			write(g, glyph, -half, -4, s.color | ((int) (8 + 245 * fade) << 24));
 			g.pose().popMatrix();
+		}
+	}
+
+	// ================= активность в Discord =================
+	static void discordSend(RandomAccessFile pipe, int op, String json) throws IOException {
+		byte[] body = json.getBytes(StandardCharsets.UTF_8);
+		ByteBuffer out = ByteBuffer.allocate(8 + body.length).order(ByteOrder.LITTLE_ENDIAN);
+		out.putInt(op).putInt(body.length).put(body);
+		pipe.write(out.array());
+		byte[] head = new byte[8];
+		pipe.readFully(head);
+		int length = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(4);
+		if (length < 0 || length > 65536) throw new IOException("bad reply");
+		pipe.readFully(new byte[length]);
+	}
+
+	static void discordLoop() {
+		RandomAccessFile pipe = null;
+		String connected = "";
+		while (true) {
+			try {
+				String id = DISCORD.o("id").str.trim();
+				if (id.isEmpty()) id = "1587714122982756417";
+				boolean wanted = DISCORD.on && id.matches("[0-9]{15,22}");
+				if (pipe != null && (!wanted || !id.equals(connected))) {
+					pipe.close();
+					pipe = null;
+				}
+				if (wanted) {
+					if (pipe == null) {
+						for (int i = 0; i < 10 && pipe == null; i++) {
+							try {
+								pipe = new RandomAccessFile("\\\\.\\pipe\\discord-ipc-" + i, "rw");
+							} catch (IOException ignored) {
+							}
+						}
+						if (pipe != null) {
+							discordSend(pipe, 0, "{\"v\":1,\"client_id\":\"" + id + "\"}");
+							connected = id;
+						}
+					}
+					if (pipe != null) {
+						discordSend(pipe, 1, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + ProcessHandle.current().pid()
+								+ ",\"activity\":{\"details\":\"Играет с KeroVisual\",\"state\":\"играй — кайфуй\","
+								+ "\"timestamps\":{\"start\":" + START / 1000 + "},"
+								+ "\"assets\":{\"large_image\":\"logo\",\"large_text\":\"KeroVisual\"}}},"
+								+ "\"nonce\":\"" + System.nanoTime() + "\"}");
+					}
+				}
+			} catch (Exception e) {
+				try {
+					if (pipe != null) pipe.close();
+				} catch (IOException ignored) {
+				}
+				pipe = null;
+			}
+			try {
+				Thread.sleep(15000);
+			} catch (InterruptedException e) {
+				return;
+			}
 		}
 	}
 
